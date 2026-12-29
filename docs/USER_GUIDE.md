@@ -18,35 +18,65 @@ Identify the actual PCI controller, current driver, and PCM unit using `pciconf 
 
 Download an official [sof-bin release](https://github.com/thesofproject/sof-bin/releases) and review its firmware license. The tested Tiger Lake IPC3 files came from `sof-bin-2026.09.2`. Other releases, signatures, topology versions, machines, and CPU variants need separate validation. Do not mix IPC3 and IPC4 firmware/topologies.
 
-| Intel platform | SOF IPC / example firmware | Example sof-bin branch observed | This driver |
-| --- | --- | --- | --- |
-| Comet Lake | IPC3; `sof-cml.ri` exists in IPC3 Zephyr builds | `v2.2.x` | PCI IDs not implemented; untested |
-| Ice Lake | IPC3; `sof-icl.ri` | `v2.2.x` | PCI IDs not implemented; untested |
-| Jasper Lake | IPC3; `sof-jsl.ri` | `v2.2.x` | PCI IDs not implemented; untested |
-| Tiger Lake | IPC3 `sof-tgl.ri`; IPC4 builds also exist | `v2.2.x` IPC3; `v2.5.x` IPC4; tested release `2026.09.2` | Tiger Lake-LP `8086:a0c8` tested with IPC3 |
-| Alder Lake | IPC3 `sof-adl.ri`; IPC4 builds also exist | `v2.2.x` IPC3; `v2.5.x` IPC4 | `8086:51c8` listed in source, untested |
-| Raptor Lake | IPC3/IPC4 release packaging varies; verify platform alias and firmware | `v2.2.x` topology; `v2.5.x` firmware | `8086:51ca` listed in source, untested |
-| Meteor Lake | IPC4 `sof-mtl.ri` | `v2.7.x` and later branches | IPC4 unsupported |
-| Arrow Lake | IPC4 topology available; firmware alias depends on platform/release | `v2.14.x` topology | IPC4 unsupported |
-| Lunar Lake | IPC4 `sof-lnl.ri` | `v2.10.x` and later branches | IPC4 unsupported |
-| Panther Lake | IPC4 `sof-ptl.ri` | `v2.13.x` and later branches | IPC4 unsupported |
+
+| Intel Platform | PCI ID(s) | Firmware (`sof-bin` path & branch) | Topology (`sof-bin` path & branch) | IPC Protocol | Driver Status |
+|---|---|---|---|---|---|
+| **Comet Lake** | `8086:02c8`, `8086:06c8` | `sof/sof-cml.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.2.x` / `v2.15.x`) | IPC3 | PCI ID not in table yet; untested |
+| **Ice Lake** | `8086:34c8` | `sof/sof-icl.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.2.x` / `v2.15.x`) | IPC3 | PCI ID not in table yet; untested |
+| **Jasper Lake** | `8086:4dc8` | `sof/sof-jsl.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.2.x` / `v2.15.x`) | IPC3 | PCI ID not in table yet; untested |
+| **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `sof/sof-tgl.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.15.1` in `2026.09.2`) | **IPC3** *(IPC4 also exists)* | **Tiger Lake-LP `8086:a0c8` tested & verified** |
+| **Alder Lake** | `8086:51c8`, `8086:51cc`, `8086:54c8` | `sof/sof-adl.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.2.x` / `v2.15.x`) | **IPC3** *(IPC4 also exists)* | `8086:51c8` in PCI table; untested |
+| **Raptor Lake** | `8086:51ca`, `8086:7a50` | `sof/sof-rpl.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.2.x` / `v2.15.x`) | **IPC3** *(IPC4 also exists)* | `8086:51ca` in PCI table; untested |
+| **Meteor Lake** | `8086:7e28` | `sof-ipc4/mtl/sof-mtl.ri` (`v2.7.x+`) | `sof-ipc4-tplg/sof-hda-generic-2ch.tplg` (`v2.15.x`) | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
+| **Arrow Lake** | `8086:7728`, `8086:ae28` | `sof-ipc4/arl/sof-arl.ri` (`v2.12.x+`) | `sof-ipc4-tplg/sof-hda-generic-2ch.tplg` (`v2.14.x+`) | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
+| **Lunar Lake** | `8086:a828` | `sof-ipc4/lnl/sof-lnl.ri` (`v2.10.x+`) | `sof-ipc4-tplg/sof-hda-generic-2ch.tplg` (`v2.15.x`) | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
+| **Panther Lake** | `8086:e428` | `sof-ipc4/ptl/sof-ptl.ri` (`v2.13.x+`) | `sof-ipc4-tplg/sof-hda-generic-2ch.tplg` (`v2.15.x`) | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
+
+
+Or this table:
+| Intel Platform | PCI ID(s) | Cloned `sof-bin` Firmware Path | Cloned `sof-bin` Topology Path | IPC Protocol | Driver Status |
+|---|---|---|---|---|---|
+| **Comet Lake** | `8086:02c8`, `8086:06c8` | `v2.2.x/sof-v2.2/intel-signed/sof-cml.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
+| **Ice Lake** | `8086:34c8` | `v2.2.x/sof-v2.2/intel-signed/sof-icl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
+| **Jasper Lake** | `8086:4dc8` | `v2.2.x/sof-v2.2/intel-signed/sof-jsl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
+| **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | **Tiger Lake-LP `8086:a0c8` tested & verified** |
+| **Alder Lake** | `8086:51c8`, `8086:51cc`, `8086:54c8` | `v2.2.x/sof-v2.2/intel-signed/sof-adl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51c8` in PCI table; untested |
+| **Raptor Lake** | `8086:51ca`, `8086:7a50` | `v2.2.x/sof-v2.2/intel-signed/sof-rpl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51ca` in PCI table; untested |
+| **Meteor Lake** | `8086:7e28` | `v2.15.x/sof-ipc4-v2.15/mtl/intel-signed/sof-mtl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
+| **Arrow Lake** | `8086:7728`, `8086:ae28` | `v2.15.x/sof-ipc4-v2.15/arl/intel-signed/sof-arl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
+| **Lunar Lake** | `8086:a828` | `v2.15.x/sof-ipc4-v2.15/lnl/intel-signed/sof-lnl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
+| **Panther Lake** | `8086:e428` | `v2.15.x/sof-ipc4-v2.15/ptl/intel-signed/sof-ptl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
+
+
+### Topology description
+
+Each part of the filename `sof-hda-generic-2ch.tplg` tells the SOF driver what hardware layout is inside that topology binary:
+
+* **sof**: Sound Open Firmware binary topology file (.tplg), which defines the DSP's internal audio pipelines, buffers, volume blocks, and hardware interfaces.
+
+* **hda**: Configured for laptops that use a standard High Definition Audio (HDA) analog codec chip (such as Realtek ALC255/ALC256/ALC295) connected over the Intel HDA serial link for speaker and headphone output—rather than I2S/SSP or SoundWire smart amplifiers.
+
+* **generic**: Works with any standard HDA codec across laptop vendors without requiring a model-specific DSP graph (unlike specialized topologies such as sof-tgl-rt711-rt1308.tplg or sof-adl-cs42l43.tplg).
+
+* **2ch**: Configures the internal digital microphone (DMIC) capture pipeline for a 2-channel (stereo) microphone array (two physical PDM microphones on the laptop lid/bezel). Laptops with a 4-microphone array use sof-hda-generic-4ch.tplg, and single-microphone laptops use sof-hda-generic-1ch.tplg.
+
+(Note: Make sure to copy `sof-hda-generic-2ch.tplg` from `sof-tplg/` rather than `sof-ipc4-tplg/`, because `sof-ipc4-tplg/` contains `IPC4` module blobs whereas `sof-tplg/` contains the `IPC3` topology used by your driver.)
+
+### Example of the Firmware Install
 
 These are examples found in a local sof-bin checkout, not a complete upstream compatibility list or minimum-version guarantee. This driver is IPC3-only and currently parses a specific HDA/DMIC topology. A firmware filename alone does not establish hardware support; use upstream release notes and the platform's matching topology.
 
 For the tested Tiger Lake setup, after extracting the archive:
 
 ```sh
-SOF_BIN_DIR=/path/to/extracted/sof-bin-release
+git clone --depth 1 https://github.com/thesofproject/sof-bin
 sudo mkdir -p /boot/firmware
-sudo cp "$SOF_BIN_DIR/sof/sof-tgl.ri" /boot/firmware/
-sudo cp "$SOF_BIN_DIR/sof-tplg/sof-hda-generic-2ch.tplg" /boot/firmware/
+sudo cp sof-bin/v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri /boot/firmware/
+sudo cp sof-bin/v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg /boot/firmware/
 make
 ```
 
 If the destination files already exist, compare them before replacing them. The driver first requests the base name through firmware(9); if unavailable, it reads `/boot/firmware/<name>.ri` or `.tplg`, then `/boot/firmware/intel/sof/<name>.ri` or `/boot/firmware/intel/sof-tplg/<name>.tplg`. Raw files must be regular files between 1 byte and 16 MiB. Tunable overrides are simple base names without paths or extensions.
-
-An optional legacy bundle may be built by copying the same files into `firmware/` and running `make -C firmware`; load `sof_fw_bundle.ko` before the driver. Its registered images take precedence over raw files.
-
 
 ## Temporary Driver Handoff
 

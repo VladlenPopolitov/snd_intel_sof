@@ -27,7 +27,7 @@ An experimental FreeBSD kernel driver for Intel Sound Open Firmware (SOF) IPC3 a
 
 ## Quick Start
 
-Install FreeBSD kernel headers/source matching the running kernel, Python 3 for the tests, and `ossplay`/`ossrecord` from the `oss` package. Obtain matching **IPC3** files from [thesofproject/sof-bin releases](https://github.com/thesofproject/sof-bin/releases), and copy `sof/sof-tgl.ri` and `sof-tplg/sof-hda-generic-2ch.tplg` to `/boot/firmware/`. Review the firmware's license and redistribution terms.
+Install FreeBSD kernel headers/source matching the running kernel, Python 3 for the tests, and `ossplay`/`ossrecord` from the `oss` package (only for tests). Obtain matching **IPC3** files from [thesofproject/sof-bin releases](https://github.com/thesofproject/sof-bin/releases), and copy `sof/sof-tgl.ri` and `sof-tplg/sof-hda-generic-2ch.tplg` to `/boot/firmware/`. Review the firmware's license and redistribution terms. Firmware installation is described in [User Guide](docs/USER_GUIDE.md)
 
 ```sh
 make
@@ -38,6 +38,8 @@ sudo kenv hw.snd_intel_sof.enable=1
 sudo kldload ./snd_intel_sof.ko
 cat /dev/sndstat
 ```
+
+
 
 The enable tunable must be set **before** the driver module loads. Raw-file loading requires a mounted root filesystem; load the driver after mount rather than relying on `snd_intel_sof_load="YES"` alone for early attach. A preloaded firmware(9) module such as `sof_fw_bundle.ko` remains supported and takes precedence. The competing `snd_hda(4)` controller may already own the device; see the [User Guide](docs/USER_GUIDE.md) for handoff and persistent configuration. Device numbers may differ from `/dev/dsp0` and `/dev/mixer0`.
 
@@ -51,6 +53,6 @@ The enable tunable must be set **before** the driver module loads. Raw-file load
 
 ## License and Release Notes
 
-The project license draft is [BSD-2-Clause](LICENSE). **Before public release, the copyright holder and year placeholder in that file must be confirmed by the rights holders.** The upstream `vendor/ipc/` headers retain their individual BSD-3-Clause notices and are not relicensed by the project license; other third-party files and firmware retain their own licenses.
+The project license draft is [BSD-2-Clause](LICENSE). sThe upstream `vendor/ipc/` headers retain their individual BSD-3-Clause notices and are not relicensed by the project license; other third-party files and firmware retain their own licenses.
 
 Firmware and generated build products are ignored for future additions. Existing tracked firmware inputs must also be removed from Git's index before publication; `.gitignore` does not untrack files or remove existing Git history. Check all repository history and redistribution rights before publishing.
