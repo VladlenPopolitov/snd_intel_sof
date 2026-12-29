@@ -1,0 +1,89 @@
+pcm0: <Realtek ALC255 (Internal Analog Speaker)> at nid 20 on hdaa0
+pcm0: Playback:
+pcm0:      Stream cap: 0x00000001 PCM
+pcm0:         PCM cap: 0x000e0060 16 20 24 bits, 44 48 KHz
+pcm0:             DAC: 2
+pcm0: 
+pcm0:     nid=20 [pin: Speaker (Fixed)]
+pcm0:       + <- nid=12 [audio mixer] [src: pcm, speaker]
+pcm0:              + <- nid=2 [audio output] [src: pcm]
+pcm0:              + <- nid=11 [audio mixer] [src: speaker]
+pcm0:                     + <- nid=29 [beep widget] [src: speaker]
+pcm0: 
+pcm0: Master Volume (OSS: vol): -65/0dB
+pcm0:    +- ctl  1 (nid   2 out):    -65/0dB (88 steps)
+pcm0:    +- ctl 10 (nid  12 in   0): mute
+pcm0:    +- ctl 11 (nid  12 in   1): mute
+pcm0:    +- ctl 16 (nid  20 in ):    mute
+pcm0: 
+pcm0: PCM Volume (OSS: pcm): -65/0dB
+pcm0:    +- ctl  1 (nid   2 out):    -65/0dB (88 steps)
+pcm0:    +- ctl 10 (nid  12 in   0): mute
+pcm0: 
+pcm0: Speaker/Beep Volume (OSS: speaker): -34/12dB
+pcm0:    +- ctl  9 (nid  11 in   4): -34/12dB (32 steps) + mute
+pcm0:    +- ctl 11 (nid  12 in   1): mute
+pcm0: 
+pcm0: Input Monitoring Level (OSS: igain): 0/0dB
+pcm0:    +- ctl 11 (nid  12 in   1): mute
+pcm0: 
+pcm0: Mixer "vol":
+pcm0: Mixer "pcm":
+pcm0: Mixer "speaker":
+pcm0: Mixer "igain":
+pcm0: Mixer "ogain":
+pcm0: Playback channel set is: Front Left, Front Right, 
+pcm0: Playback channel matrix is: 2.0 (unknown)
+pcm1: <Realtek ALC255 (Right Analog Headphones)> at nid 33 on hdaa0
+pcm1: Playback:
+pcm1:      Stream cap: 0x00000001 PCM
+pcm1:         PCM cap: 0x000e0060 16 20 24 bits, 44 48 KHz
+pcm1:             DAC: 3
+pcm1: 
+pcm1:     nid=33 [pin: Headphones (Black Jack)]
+pcm1:       + <- nid=13 [audio mixer] [src: pcm, speaker]
+pcm1:              + <- nid=3 [audio output] [src: pcm]
+pcm1:              + <- nid=11 [audio mixer] [src: speaker]
+pcm1:                     + <- nid=29 [beep widget] [src: speaker]
+pcm1: 
+pcm1: Master Volume (OSS: vol): -65/0dB
+pcm1:    +- ctl  2 (nid   3 out):    -65/0dB (88 steps)
+pcm1:    +- ctl 12 (nid  13 in   0): mute
+pcm1:    +- ctl 13 (nid  13 in   1): mute
+pcm1:    +- ctl 23 (nid  33 in ):    mute
+pcm1: 
+pcm1: PCM Volume (OSS: pcm): -65/0dB
+pcm1:    +- ctl  2 (nid   3 out):    -65/0dB (88 steps)
+pcm1:    +- ctl 12 (nid  13 in   0): mute
+pcm1: 
+pcm1: Speaker/Beep Volume (OSS: speaker)
+pcm1:    +- ctl 13 (nid  13 in   1): mute
+pcm1: 
+pcm1: Input Monitoring Level (OSS: igain): 0/0dB
+pcm1:    +- ctl 13 (nid  13 in   1): mute
+pcm1: 
+pcm1: Mixer "vol":
+pcm1: Mixer "pcm":
+pcm1: Mixer "igain":
+pcm1: Mixer "ogain":
+pcm1: Playback channel set is: Front Left, Front Right, 
+pcm1: Playback channel matrix is: 2.0 (disconnected)
+pcm2: <Intel Tiger Lake (HDMI/DP 8ch)> at nid 4 on hdaa1
+pcm2: Playback:
+pcm2:      Stream cap: 0x00000005 AC3 PCM
+pcm2:         PCM cap: 0x001a07f0 16 24 32 bits, 32 44 48 88 96 176 192 KHz
+pcm2:             DAC: 3
+pcm2: 
+pcm2:     nid=4 [pin: Digital-out (Jack)]
+pcm2:       + <- nid=3 [audio output] [src: pcm]
+pcm2: 
+pcm2: Master Volume (OSS: vol): 0/0dB
+pcm2:    +- ctl  1 (nid   4 in ):    mute
+pcm2: 
+pcm2: PCM Volume (OSS: pcm): 0/0dB
+pcm2:    +- ctl  1 (nid   4 in ):    mute
+pcm2: 
+pcm2: Mixer "vol":
+pcm2: Mixer "pcm":
+pcm2: Soft PCM mixer ENABLED
+pcm2: Playback channel matrix is: unknown, assuming 7.1 (disconnected)

@@ -1,0 +1,39 @@
+*.o
+.depend.*
+*.ko
+x86
+i386
+machine
+*.tar
+*.kld
+export_syms
+sopt_*.h
+device_if.h
+bus_if.h
+pci_if.h
+channel_if.h
+mixer_if.h
+/tmp
+s
+
+# Kernel build products
+*.kld
+*.fwo
+*.core
+.depend*
+opt_*.h
+vnode_if*.h
+
+# Firmware inputs and archives
+firmware/*.ri
+firmware/*.tplg
+firmware/*.tar.gz
+firmware/sof-bin-*
+firmware/*.ldc
+
+# Local test and diagnostic output
+*.raw
+*.wav
+*.log
+*.truss
+__pycache__/

@@ -1,0 +1,326 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 Vladlen Popolitov
+ */
+
+#include "sof.h"
+#include <sys/sysctl.h>
+
+int sof_debug = 0;
+SYSCTL_NODE(_hw, OID_AUTO, snd_intel_sof, CTLFLAG_RD | CTLFLAG_MPSAFE, 0,
+	"Intel SOF audio driver");
+SYSCTL_INT(_hw_snd_intel_sof, OID_AUTO, debug, CTLFLAG_RWTUN, &sof_debug, 0,
+	"Debug verbosity level (0=off, 1=lifecycle, 2=verbose)");
+SYSCTL_STRING(_hw_snd_intel_sof, OID_AUTO, version, CTLFLAG_RD,
+	SND_INTEL_SOF_VERSION, 0, "Driver version");
+
+static int sof_enable = 0;
+TUNABLE_INT("hw.snd_intel_sof.enable", &sof_enable);
+
+static char sof_fw_override[128];
+TUNABLE_STR("hw.snd_intel_sof.fw", sof_fw_override, sizeof(sof_fw_override));
+
+static char sof_tplg_override[128];
+TUNABLE_STR("hw.snd_intel_sof.tplg", sof_tplg_override, sizeof(sof_tplg_override));
+
+static const struct sof_chip_info sof_chips[] = {
+	{
+		.device_id = PCI_DEVICE_INTEL_TGL_LP,
+		.desc = "Intel Tiger Lake-LP SOF Audio Controller",
+		.default_fw = "sof-tgl",
+		.default_tplg = "sof-hda-generic-2ch",
+		.boot_outbox_hint = 0x81000,
+		.sram_win_start = 0x80000,
+		.sram_win_end = 0xe0000,
+	},
+	{
+		.device_id = PCI_DEVICE_INTEL_ADL_P,
+		.desc = "Intel Alder Lake-P SOF Audio Controller",
+		.default_fw = "sof-adl",
+		.default_tplg = "sof-hda-generic-2ch",
+		.boot_outbox_hint = 0x81000,
+		.sram_win_start = 0x80000,
+		.sram_win_end = 0xe0000,
+	},
+	{
+		.device_id = PCI_DEVICE_INTEL_RPL_P,
+		.desc = "Intel Raptor Lake-P SOF Audio Controller",
+		.default_fw = "sof-rpl",
+		.default_tplg = "sof-hda-generic-2ch",
+		.boot_outbox_hint = 0x81000,
+		.sram_win_start = 0x80000,
+		.sram_win_end = 0xe0000,
+	},
+};
+
+static const struct sof_chip_info *
+sof_lookup_chip(device_t dev)
+{
+	uint16_t vendor, device;
+	size_t i;
+
+	vendor = pci_get_vendor(dev);
+	if (vendor != PCI_VENDOR_INTEL)
+		return (NULL);
+
+	device = pci_get_device(dev);
+	for (i = 0; i < nitems(sof_chips); i++) {
+		if (sof_chips[i].device_id == device)
+			return (&sof_chips[i]);
+	}
+	return (NULL);
+}
+
+static int
+sof_probe(device_t dev)
+{
+	const struct sof_chip_info *chip;
+
+	chip = sof_lookup_chip(dev);
+	if (chip == NULL)
+		return (ENXIO);
+
+	if (sof_enable == 0)
+		return (ENXIO);
+
+	device_set_desc(dev, chip->desc);
+	return (BUS_PROBE_SPECIFIC);
+}
+
+static void
+sof_free_resources(struct sof_softc *sc)
+{
+	if (sc->irq_ih != NULL) {
+		bus_teardown_intr(sc->dev, sc->irq_res, sc->irq_ih);
+		sc->irq_ih = NULL;
+	}
+	if (sc->irq_res != NULL) {
+		bus_release_resource(sc->dev, SYS_RES_IRQ, sc->irq_rid,
+		    sc->irq_res);
+		sc->irq_res = NULL;
+	}
+	if (sc->irq_rid > 0)
+		pci_release_msi(sc->dev);
+
+	if (sc->dsp_res != NULL) {
+		bus_release_resource(sc->dev, SYS_RES_MEMORY, sc->dsp_rid,
+		    sc->dsp_res);
+		sc->dsp_res = NULL;
+	}
+	if (sc->hda_res != NULL) {
+		bus_release_resource(sc->dev, SYS_RES_MEMORY, sc->hda_rid,
+		    sc->hda_res);
+		sc->hda_res = NULL;
+	}
+}
+
+static void
+sof_intr(void *arg)
+{
+	struct sof_softc *sc = arg;
+	uint32_t status;
+	uint8_t stream_status;
+
+	mtx_lock(&sc->mtx);
+	if (sc->suspended) {
+		mtx_unlock(&sc->mtx);
+		return;
+	}
+	status = sof_hda_read4(sc, SOF_HDA_INTSTS);
+	if (status == UINT32_MAX || status == 0) {
+		mtx_unlock(&sc->mtx);
+		return;
+	}
+	if (sc->hda_irq_count++ == 0)
+		SOF_DBG(sc, "first HDA interrupt status=0x%08x SD7_status=%u\n",
+		    status,
+		    (bus_read_1(sc->hda_res,
+		    SOF_HDA_SD7_BASE + SOF_HDA_SD_STS) & SOF_HDA_SD_STS_MASK) != 0);
+
+	sof_hda_write4(sc, SOF_HDA_INTSTS, status);
+	if ((status & (1U << 0)) == 0) {
+		mtx_unlock(&sc->mtx);
+		return;
+	}
+
+	stream_status = bus_read_1(sc->hda_res,
+	    SOF_HDA_SD0_BASE + SOF_HDA_SD_STS);
+	if ((stream_status & SOF_HDA_SD_STS_MASK) != 0)
+		bus_write_1(sc->hda_res,
+		    SOF_HDA_SD0_BASE + SOF_HDA_SD_STS,
+		    stream_status & SOF_HDA_SD_STS_MASK);
+
+	stream_status = bus_read_1(sc->hda_res,
+	    SOF_HDA_SD7_BASE + SOF_HDA_SD_STS);
+	if ((stream_status & SOF_HDA_SD_STS_MASK) != 0)
+		bus_write_1(sc->hda_res,
+		    SOF_HDA_SD7_BASE + SOF_HDA_SD_STS,
+		    stream_status & SOF_HDA_SD_STS_MASK);
+	mtx_unlock(&sc->mtx);
+}
+
+static int
+sof_attach(device_t dev)
+{
+	struct sof_softc *sc;
+	int err, msi_count;
+
+	sc = device_get_softc(dev);
+	sc->dev = dev;
+	sc->chip = sof_lookup_chip(dev);
+	mtx_init(&sc->mtx, device_get_nameunit(dev), "snd_sof", MTX_DEF);
+	cv_init(&sc->quiesce_cv, "sofquiesce");
+	sc->saved_vol_left = 75;
+	sc->saved_vol_right = 75;
+
+	if (pci_get_powerstate(dev) != PCI_POWERSTATE_D0)
+		pci_set_powerstate(dev, PCI_POWERSTATE_D0);
+	pci_enable_busmaster(dev);
+
+	sc->hda_rid = SOF_HDA_BAR;
+	sc->hda_res = bus_alloc_resource_any(dev, SYS_RES_MEMORY, &sc->hda_rid,
+	    RF_ACTIVE);
+	if (sc->hda_res == NULL) {
+		device_printf(dev, "failed to map HDA BAR0\n");
+		err = ENXIO;
+		goto fail;
+	}
+
+	sc->dsp_rid = SOF_DSP_BAR;
+	sc->dsp_res = bus_alloc_resource_any(dev, SYS_RES_MEMORY, &sc->dsp_rid,
+	    RF_ACTIVE);
+	if (sc->dsp_res == NULL) {
+		device_printf(dev, "failed to map DSP BAR4\n");
+		err = ENXIO;
+		goto fail;
+	}
+
+	msi_count = 1;
+	if (pci_alloc_msi(dev, &msi_count) == 0) {
+		sc->irq_rid = 1;
+	} else {
+		sc->irq_rid = 0;
+	}
+	sc->irq_res = bus_alloc_resource_any(dev, SYS_RES_IRQ, &sc->irq_rid,
+	    RF_ACTIVE | (sc->irq_rid == 0 ? RF_SHAREABLE : 0));
+	if (sc->irq_res == NULL) {
+		device_printf(dev, "failed to allocate IRQ\n");
+		err = ENXIO;
+		goto fail;
+	}
+	err = bus_setup_intr(dev, sc->irq_res, INTR_TYPE_AV | INTR_MPSAFE,
+	    NULL, sof_intr, sc, &sc->irq_ih);
+	if (err != 0) {
+		device_printf(dev, "failed to setup HDA interrupt: %d\n", err);
+		goto fail;
+	}
+
+	err = sof_dsp_init(sc, sof_fw_override, sof_tplg_override);
+	if (err != 0) {
+		device_printf(dev, "DSP initialization failed: %d\n", err);
+		goto fail;
+	}
+
+	err = sof_hda_codec_init(sc);
+	if (err != 0)
+		device_printf(dev, "HDA codec CORB/RIRB init failed: %d\n", err);
+	else
+		(void)sof_hda_codec_probe(sc);
+
+	err = sof_pcm_attach(sc);
+	if (err != 0) {
+		device_printf(dev, "PCM attach failed: %d\n", err);
+		sof_hda_codec_fini(sc);
+		sof_dsp_fini(sc);
+		goto fail;
+	}
+
+	device_printf(dev, "SOF IPC3 v" SND_INTEL_SOF_VERSION
+	    " attached (DMIC capture + playback ready)\n");
+	return (0);
+
+fail:
+	sof_free_resources(sc);
+	cv_destroy(&sc->quiesce_cv);
+	mtx_destroy(&sc->mtx);
+	return (err);
+}
+
+static int
+sof_detach(device_t dev)
+{
+	struct sof_softc *sc;
+	int err;
+
+	sc = device_get_softc(dev);
+
+	err = sof_pcm_detach(sc);
+	if (err != 0)
+		return (err);
+
+	sof_hda_codec_fini(sc);
+	if (sc->codec.initialized)
+		return (EBUSY);
+	sof_dsp_fini(sc);
+	sof_free_resources(sc);
+	cv_destroy(&sc->quiesce_cv);
+	mtx_destroy(&sc->mtx);
+
+	return (0);
+}
+
+static int
+sof_suspend(device_t dev)
+{
+	struct sof_softc *sc = device_get_softc(dev);
+	int err;
+
+	err = sof_pcm_suspend(sc);
+	if (err == 0)
+		err = sof_dsp_suspend(sc);
+	if (err != 0)
+		device_printf(dev, "suspend failed: %d; PCM remains quiesced\n", err);
+	return (err);
+}
+
+static int
+sof_resume(device_t dev)
+{
+	struct sof_softc *sc = device_get_softc(dev);
+	int err;
+
+	if (!sc->suspended)
+		return (0);
+	if (pci_get_powerstate(dev) != PCI_POWERSTATE_D0)
+		pci_set_powerstate(dev, PCI_POWERSTATE_D0);
+	pci_enable_busmaster(dev);
+	err = sof_dsp_resume(sc);
+	if (err == 0) {
+		err = sof_pcm_resume(sc);
+		if (err != 0)
+			(void)sof_dsp_suspend(sc);
+	}
+	if (err != 0)
+		device_printf(dev, "resume failed: %d; PCM remains quiesced\n", err);
+	return (err);
+}
+
+static device_method_t sof_methods[] = {
+	DEVMETHOD(device_probe,		sof_probe),
+	DEVMETHOD(device_attach,	sof_attach),
+	DEVMETHOD(device_detach,	sof_detach),
+	DEVMETHOD(device_suspend,	sof_suspend),
+	DEVMETHOD(device_resume,	sof_resume),
+	DEVMETHOD_END
+};
+
+static driver_t sof_driver = {
+	"pcm",
+	sof_methods,
+	sizeof(struct sof_softc),
+};
+
+DRIVER_MODULE(snd_intel_sof, pci, sof_driver, NULL, NULL);
+MODULE_DEPEND(snd_intel_sof, firmware, 1, 1, 1);
+MODULE_VERSION(snd_intel_sof, 1);
