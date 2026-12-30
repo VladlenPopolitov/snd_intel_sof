@@ -453,6 +453,7 @@ sof_pcm_resume(struct sof_softc *sc)
 {
 	struct sof_pcm_chan *play, *rec;
 	bool restart_play;
+	unsigned mic_left, mic_right;
 	int err;
 
 	mtx_lock(&sc->mtx);
@@ -463,6 +464,16 @@ sof_pcm_resume(struct sof_softc *sc)
 	mtx_unlock(&sc->mtx);
 	err = restart_play ? sof_dsp_playback_start(sc) : 0;
 	mtx_lock(&sc->mtx);
+	while (err == 0 && sc->dmic_pga_comp_id != 0) {
+		mic_left = sc->saved_mic_left;
+		mic_right = sc->saved_mic_right;
+		mtx_unlock(&sc->mtx);
+		err = sof_ipc_set_dmic_gain(sc, mic_left, mic_right);
+		mtx_lock(&sc->mtx);
+		if (mic_left == sc->saved_mic_left &&
+		    mic_right == sc->saved_mic_right)
+			break;
+	}
 	if (err == 0 && restart_play && !play->was_running) {
 		mtx_unlock(&sc->mtx);
 		sof_dsp_playback_stop(sc);
@@ -517,7 +528,30 @@ sof_mixer_set(struct snd_mixer *m, unsigned dev, unsigned left, unsigned right)
 {
 	struct sof_softc *sc = mix_getdevinfo(m);
 	unsigned actual_left, actual_right;
+	int err;
 
+	if (dev == SOUND_MIXER_MIC || dev == SOUND_MIXER_RECLEV) {
+		left = MIN(left, 100U);
+		right = MIN(right, 100U);
+		mtx_lock(&sc->mtx);
+		if (sc->suspended || sc->quiescing) {
+			sc->saved_mic_left = left;
+			sc->saved_mic_right = right;
+			mtx_unlock(&sc->mtx);
+			return (left | (right << 8));
+		}
+		sc->active_ops++;
+		mtx_unlock(&sc->mtx);
+		err = sof_ipc_set_dmic_gain(sc, left, right);
+		if (err == 0) {
+			mtx_lock(&sc->mtx);
+			sc->saved_mic_left = left;
+			sc->saved_mic_right = right;
+			mtx_unlock(&sc->mtx);
+		}
+		sof_pcm_op_exit(sc);
+		return (err == 0 ? (int)(left | (right << 8)) : -1);
+	}
 	if (!sof_pcm_op_enter(sc))
 		return (-1);
 	if (dev == SOUND_MIXER_VOLUME) {

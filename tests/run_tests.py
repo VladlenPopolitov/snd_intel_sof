@@ -110,6 +110,40 @@ def mixer_smoke():
     print("PASS mixer volume readback", flush=True)
 
 
+def capture_mute_worker(control):
+    if control != "current":
+        set_mixer(control, 0.0)
+    fd = os.open(DSP, os.O_RDONLY)
+    try:
+        configure(fd)
+        captured = bytearray()
+        while len(captured) < 2 * RATE * FRAME_BYTES:
+            chunk = os.read(fd, min(8192, 2 * RATE * FRAME_BYTES - len(captured)))
+            if not chunk:
+                raise RuntimeError("muted capture returned EOF")
+            captured.extend(chunk)
+    finally:
+        os.close(fd)
+    samples = array.array("i")
+    samples.frombytes(captured[RATE * FRAME_BYTES:])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    rms = math.sqrt(sum((sample / 2147483648.0) ** 2 for sample in samples) /
+                    len(samples))
+    if rms > 0.000001:
+        raise RuntimeError(f"{control} muted capture RMS={rms:.9f}")
+    print(f"PASS {control} muted capture RMS={rms:.9f}", flush=True)
+
+
+def run_capture_mute(control):
+    result = isolated_process([sys.executable, os.path.abspath(__file__),
+                               "--worker-mute", control], 30)
+    if result.stdout:
+        print(result.stdout, end="", flush=True)
+    if result.returncode:
+        raise RuntimeError(f"mute worker failed ({result.returncode}): {result.stderr.strip()}")
+
+
 def tone(seconds):
     data = array.array("i")
     for frame in range(int(RATE * seconds)):
@@ -315,6 +349,8 @@ def thrash_worker():
                 try:
                     for level in (0.20, 0.60, 0.00, 0.75):
                         set_mixer("vol", level)
+                        set_mixer("mic", level)
+                        set_mixer("rec", level)
                 except Exception as error:
                     mixer_errors.append(error)
 
@@ -373,13 +409,16 @@ def device_suspend():
         return
     suspended = False
     try:
+        set_mixer("mic", 0.0)
         suspended = True
         command(prefix + ["devctl", "suspend", "pcm0"], timeout=30)
         command(prefix + ["devctl", "resume", "pcm0"], timeout=30)
         suspended = False
+        run_capture_mute("current")
     finally:
         if suspended:
             command(prefix + ["devctl", "resume", "pcm0"], timeout=30)
+        set_mixer("mic", 0.75)
     run_duplex(1)
     print("PASS device-only suspend/resume and post-resume duplex", flush=True)
 
@@ -410,8 +449,11 @@ def main():
     parser.add_argument("--worker-negotiate", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--worker-cycles", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--worker-thrash", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--worker-mute", choices=("mic", "rec", "current"),
+                        help=argparse.SUPPRESS)
     args = parser.parse_args()
-    worker = args.worker_duplex or args.worker_negotiate or args.worker_cycles or args.worker_thrash
+    worker = (args.worker_duplex or args.worker_negotiate or args.worker_cycles or
+              args.worker_thrash or args.worker_mute)
     if worker:
         try:
             if args.worker_duplex:
@@ -420,6 +462,8 @@ def main():
                 negotiate_worker()
             elif args.worker_cycles:
                 cycles_worker()
+            elif args.worker_mute:
+                capture_mute_worker(args.worker_mute)
             else:
                 thrash_worker()
         except Exception as error:
@@ -439,6 +483,9 @@ def main():
         preflight()
         restore = True
         mixer_smoke()
+        for control in ("mic", "rec"):
+            run_capture_mute(control)
+        set_mixer("mic", 0.75)
         run_duplex(2)
         if args.mode == "stress":
             run_worker("cycles", 180)

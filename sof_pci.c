@@ -180,9 +180,12 @@ sof_attach(device_t dev)
 	sc->dev = dev;
 	sc->chip = sof_lookup_chip(dev);
 	mtx_init(&sc->mtx, device_get_nameunit(dev), "snd_sof", MTX_DEF);
+	mtx_init(&sc->ipc_mtx, "sof ipc", NULL, MTX_DEF);
 	cv_init(&sc->quiesce_cv, "sofquiesce");
 	sc->saved_vol_left = 75;
 	sc->saved_vol_right = 75;
+	sc->saved_mic_left = 75;
+	sc->saved_mic_right = 75;
 
 	if (pci_get_powerstate(dev) != PCI_POWERSTATE_D0)
 		pci_set_powerstate(dev, PCI_POWERSTATE_D0);
@@ -253,6 +256,7 @@ sof_attach(device_t dev)
 fail:
 	sof_free_resources(sc);
 	cv_destroy(&sc->quiesce_cv);
+	mtx_destroy(&sc->ipc_mtx);
 	mtx_destroy(&sc->mtx);
 	return (err);
 }
@@ -275,6 +279,7 @@ sof_detach(device_t dev)
 	sof_dsp_fini(sc);
 	sof_free_resources(sc);
 	cv_destroy(&sc->quiesce_cv);
+	mtx_destroy(&sc->ipc_mtx);
 	mtx_destroy(&sc->mtx);
 
 	return (0);

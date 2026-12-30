@@ -82,6 +82,8 @@
 #define SOF_DMIC_WIDGET_PREFIX		"DMIC0"
 #define SOF_DMIC_WIDGET_PREFIX_LEN	5
 #define SOF_TPLG_PGA_MAX_VOL		65536U
+#define SOF_CTRL_TYPE_VALUE_CHAN_SET	1U
+#define SOF_CTRL_CMD_VOLUME		0U
 #define SOF_TPLG_XRUN_LIMIT_US		1000U
 #define SOF_IPC_POLL_STEP_US		10
 #define SOF_IPC_IDLE_TIMEOUT_US		100000
@@ -180,6 +182,23 @@ struct sof_effect_new_msg {
 	uint8_t data[SOF_EFFECT_PAYLOAD_MAX];
 } __packed;
 
+struct sof_dmic_gain_msg {
+	struct sof_ipc_reply rhdr;
+	uint32_t comp_id;
+	uint32_t type;
+	uint32_t cmd;
+	uint32_t index;
+	struct sof_ipc_host_buffer buffer;
+	uint32_t num_elems;
+	uint32_t elems_remaining;
+	uint32_t msg_index;
+	uint32_t reserved[6];
+	struct {
+		uint32_t channel;
+		uint32_t value;
+	} chanv[SOF_IPC_MAX_CHANNELS];
+} __packed;
+
 struct sof_parsed_widget {
 	char		name[SOF_TPLG_NAME_LEN];
 	char		sname[SOF_TPLG_NAME_LEN];
@@ -210,8 +229,8 @@ struct sof_parsed_widget {
 	uint8_t		effect_payload[SOF_EFFECT_PAYLOAD_MAX];
 };
 
-int
-sof_ipc_tx(struct sof_softc *sc, const void *msg, size_t msg_len,
+static int
+sof_ipc_tx_locked(struct sof_softc *sc, const void *msg, size_t msg_len,
     void *reply, size_t reply_len)
 {
 	const uint8_t *src = msg;
@@ -332,6 +351,47 @@ sof_ipc_tx(struct sof_softc *sc, const void *msg, size_t msg_len,
 	}
 
 	return (0);
+}
+
+int
+sof_ipc_tx(struct sof_softc *sc, const void *msg, size_t msg_len,
+    void *reply, size_t reply_len)
+{
+	int err;
+
+	mtx_lock(&sc->ipc_mtx);
+	err = sof_ipc_tx_locked(sc, msg, msg_len, reply, reply_len);
+	mtx_unlock(&sc->ipc_mtx);
+	return (err);
+}
+
+int
+sof_ipc_set_dmic_gain(struct sof_softc *sc, unsigned left, unsigned right)
+{
+	struct sof_dmic_gain_msg msg;
+	struct sof_ipc_reply reply;
+	size_t msg_len;
+	unsigned channel, value;
+
+	if (!sc->dsp_ready || sc->dmic_pga_comp_id == 0)
+		return (ENODEV);
+	if (sc->dmic_channels == 0 || sc->dmic_channels > SOF_IPC_MAX_CHANNELS)
+		return (EINVAL);
+	memset(&msg, 0, sizeof(msg));
+	msg_len = offsetof(struct sof_dmic_gain_msg, chanv) +
+	    sc->dmic_channels * sizeof(msg.chanv[0]);
+	msg.rhdr.hdr.size = msg_len;
+	msg.rhdr.hdr.cmd = SOF_IPC_GLB_COMP_MSG | SOF_IPC_COMP_SET_VALUE;
+	msg.comp_id = sc->dmic_pga_comp_id;
+	msg.type = SOF_CTRL_TYPE_VALUE_CHAN_SET;
+	msg.cmd = SOF_CTRL_CMD_VOLUME;
+	msg.num_elems = sc->dmic_channels;
+	for (channel = 0; channel < sc->dmic_channels; channel++) {
+		value = MIN((channel & 1) == 0 ? left : right, 100U);
+		msg.chanv[channel].channel = channel;
+		msg.chanv[channel].value = (value * SOF_TPLG_PGA_MAX_VOL + 50) / 100;
+	}
+	return (sof_ipc_tx(sc, &msg, msg_len, &reply, sizeof(reply)));
 }
 
 static void
@@ -856,6 +916,7 @@ sof_tplg_init(struct sof_softc *sc)
 	size_t i, msg_len;
 	int err = 0;
 
+	sc->dmic_pga_comp_id = 0;
 	widgets = malloc(sizeof(*widgets) * SOF_MAX_WIDGETS, M_DEVBUF,
 	    M_WAITOK | M_ZERO);
 
@@ -1213,7 +1274,19 @@ sof_tplg_init(struct sof_softc *sc)
 	sc->dmic_pipe_id = dmic_sched->pipe_id;
 	sc->dmic_dai_comp_id = dmic_dai->comp_id;
 	sc->dmic_dai_index = dmic_dai->dai_index;
+	sc->dmic_pga_comp_id = dmic_pga != NULL ? dmic_pga->comp_id : 0;
 	sc->dmic_pipe_ready = true;
+	if (sc->dmic_pga_comp_id != 0) {
+		unsigned left, right;
+
+		mtx_lock(&sc->mtx);
+		left = sc->saved_mic_left;
+		right = sc->saved_mic_right;
+		mtx_unlock(&sc->mtx);
+		err = sof_ipc_set_dmic_gain(sc, left, right);
+		if (err != 0)
+			goto out;
+	}
 
 	SOF_INFO(sc, "DMIC capture pipeline configured & ready (pipe=%u, host_comp=%u, dai_comp=%u)\n",
 	    sc->dmic_pipe_id, sc->dmic_host_comp_id, sc->dmic_dai_comp_id);

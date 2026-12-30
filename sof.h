@@ -213,6 +213,7 @@ struct sof_softc {
 	struct snddev_info	snd;		/* Must be first for sound(4) */
 	device_t		dev;
 	struct mtx		mtx;
+	struct mtx		ipc_mtx;
 	struct cv		quiesce_cv;
 	struct sof_pcm_chan	*play_chan;
 	struct sof_pcm_chan	*rec_chan;
@@ -222,6 +223,8 @@ struct sof_softc {
 	bool			restore_master_volume;
 	uint8_t			saved_vol_left;
 	uint8_t			saved_vol_right;
+	uint8_t			saved_mic_left;
+	uint8_t			saved_mic_right;
 	const struct sof_chip_info *chip;
 
 	/* MMIO Resources */
@@ -269,6 +272,7 @@ struct sof_softc {
 	uint32_t		ipc_debug_off;
 	uint32_t		dmic_posn_off;
 	uint32_t		dmic_host_comp_id;
+	uint32_t		dmic_pga_comp_id;
 	uint32_t		dmic_pipe_id;
 	uint32_t		play_host_comp_id;
 	uint32_t		play_dai_comp_id;
@@ -323,6 +327,8 @@ int	sof_dsp_init(struct sof_softc *sc, const char *fw_override,
 void	sof_dsp_fini(struct sof_softc *sc);
 int	sof_ipc_tx(struct sof_softc *sc, const void *msg, size_t msg_len,
 	    void *reply, size_t reply_len);
+int	sof_ipc_set_dmic_gain(struct sof_softc *sc, unsigned left,
+	    unsigned right);
 int	sof_tplg_init(struct sof_softc *sc);
 uint32_t sof_dsp_capture_rawpos(struct sof_softc *sc);
 void	*sof_dsp_playback_buffer(struct sof_softc *sc);
