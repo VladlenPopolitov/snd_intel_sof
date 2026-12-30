@@ -4,7 +4,7 @@ This experimental driver has been tested on one FreeBSD amd64 Tiger Lake-LP syst
 
 ## Prerequisites
 
-Use FreeBSD kernel source and build tools matching the running kernel. Install Python 3 for the test suite and the OSS utilities if needed:
+Use FreeBSD kernel source and build tools matching the running kernel. Install Python 3 for the test suite and the OSS utilities if needed (only for the drever development and stress-tests):
 
 The driver has been compiled against FreeBSD 14.4, 15.2 and a 16-CURRENT source snapshot (`__FreeBSD_version` 1600034). Playback and capture smoke tests were run on FreeBSD 14.4; FreeBSD 15.2 runtime verification on Tiger Lake-LP with Realtek ALC255 and ALC287/ALC3306 has been reported. Runtime operation on 16-CURRENT remains unverified. Build against the source matching your running kernel.
 
@@ -18,32 +18,17 @@ Identify the actual PCI controller, current driver, and PCM unit using `pciconf 
 
 ## Firmware Files by CPU Model
 
-Download an official [sof-bin release](https://github.com/thesofproject/sof-bin/releases) and review its firmware license. The tested Tiger Lake IPC3 files came from `sof-bin-2026.09.2`. Other releases, signatures, topology versions, machines, and CPU variants need separate validation. Do not mix IPC3 and IPC4 firmware/topologies.
+Download an official [sof-bin release](https://github.com/thesofproject/sof-bin/releases) and review its firmware license (commands examples see below). The tested Tiger Lake IPC3 files came from `sof-bin-2026.09.2`. Other releases, signatures, topology versions, machines, and CPU variants need separate validation. Do not mix IPC3 and IPC4 firmware/topologies (it is considered in the table below).
 
 
-| Intel Platform | PCI ID(s) | Firmware (`sof-bin` path & branch) | Topology (`sof-bin` path & branch) | IPC Protocol | Driver Status |
-|---|---|---|---|---|---|
-| **Comet Lake** | `8086:02c8`, `8086:06c8` | `sof/sof-cml.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.2.x` / `v2.15.x`) | IPC3 | PCI ID not in table yet; untested |
-| **Ice Lake** | `8086:34c8` | `sof/sof-icl.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.2.x` / `v2.15.x`) | IPC3 | PCI ID not in table yet; untested |
-| **Jasper Lake** | `8086:4dc8` | `sof/sof-jsl.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.2.x` / `v2.15.x`) | IPC3 | PCI ID not in table yet; untested |
-| **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `sof/sof-tgl.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.15.1` in `2026.09.2`) | **IPC3** *(IPC4 also exists)* | **Tiger Lake-LP `8086:a0c8` tested & verified** |
-| **Alder Lake** | `8086:51c8`, `8086:51cc`, `8086:54c8` | `sof/sof-adl.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.2.x` / `v2.15.x`) | **IPC3** *(IPC4 also exists)* | `8086:51c8` in PCI table; untested |
-| **Raptor Lake** | `8086:51ca`, `8086:7a50` | `sof/sof-rpl.ri` (`v2.2.x`) | `sof-tplg/sof-hda-generic-2ch.tplg` (`v2.2.x` / `v2.15.x`) | **IPC3** *(IPC4 also exists)* | `8086:51ca` in PCI table; untested |
-| **Meteor Lake** | `8086:7e28` | `sof-ipc4/mtl/sof-mtl.ri` (`v2.7.x+`) | `sof-ipc4-tplg/sof-hda-generic-2ch.tplg` (`v2.15.x`) | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
-| **Arrow Lake** | `8086:7728`, `8086:ae28` | `sof-ipc4/arl/sof-arl.ri` (`v2.12.x+`) | `sof-ipc4-tplg/sof-hda-generic-2ch.tplg` (`v2.14.x+`) | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
-| **Lunar Lake** | `8086:a828` | `sof-ipc4/lnl/sof-lnl.ri` (`v2.10.x+`) | `sof-ipc4-tplg/sof-hda-generic-2ch.tplg` (`v2.15.x`) | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
-| **Panther Lake** | `8086:e428` | `sof-ipc4/ptl/sof-ptl.ri` (`v2.13.x+`) | `sof-ipc4-tplg/sof-hda-generic-2ch.tplg` (`v2.15.x`) | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
-
-
-Or this table:
 | Intel Platform | PCI ID(s) | Cloned `sof-bin` Firmware Path | Cloned `sof-bin` Topology Path | IPC Protocol | Driver Status |
 |---|---|---|---|---|---|
-| **Comet Lake** | `8086:02c8`, `8086:06c8` | `v2.2.x/sof-v2.2/intel-signed/sof-cml.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
-| **Ice Lake** | `8086:34c8` | `v2.2.x/sof-v2.2/intel-signed/sof-icl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
-| **Jasper Lake** | `8086:4dc8` | `v2.2.x/sof-v2.2/intel-signed/sof-jsl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
-| **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | **Tiger Lake-LP `8086:a0c8` tested & verified** |
-| **Alder Lake** | `8086:51c8`, `8086:51cc`, `8086:54c8` | `v2.2.x/sof-v2.2/intel-signed/sof-adl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51c8` in PCI table; untested |
-| **Raptor Lake** | `8086:51ca`, `8086:7a50` | `v2.2.x/sof-v2.2/intel-signed/sof-rpl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51ca` in PCI table; untested |
+| **Comet Lake** | `8086:02c8`, `8086:06c8` | `v2.2.x/sof-v2.2/intel-signed/sof-cml.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
+| **Ice Lake** | `8086:34c8` | `v2.2.x/sof-v2.2/intel-signed/sof-icl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
+| **Jasper Lake** | `8086:4dc8` | `v2.2.x/sof-v2.2/intel-signed/sof-jsl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
+| **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | **Tiger Lake-LP `8086:a0c8` tested & verified** |
+| **Alder Lake** | `8086:51c8`, `8086:51cc`, `8086:54c8` | `v2.2.x/sof-v2.2/intel-signed/sof-adl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51c8` in PCI table; untested |
+| **Raptor Lake** | `8086:51ca`, `8086:7a50` | `v2.2.x/sof-v2.2/intel-signed/sof-rpl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51ca` in PCI table; untested |
 | **Meteor Lake** | `8086:7e28` | `v2.15.x/sof-ipc4-v2.15/mtl/intel-signed/sof-mtl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
 | **Arrow Lake** | `8086:7728`, `8086:ae28` | `v2.15.x/sof-ipc4-v2.15/arl/intel-signed/sof-arl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
 | **Lunar Lake** | `8086:a828` | `v2.15.x/sof-ipc4-v2.15/lnl/intel-signed/sof-lnl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
@@ -60,11 +45,11 @@ Each part of the filename `sof-hda-generic-2ch.tplg` tells the SOF driver what h
 
 * **generic**: Works with any standard HDA codec across laptop vendors without requiring a model-specific DSP graph (unlike specialized topologies such as sof-tgl-rt711-rt1308.tplg or sof-adl-cs42l43.tplg).
 
-* **2ch**: Configures the internal digital microphone (DMIC) capture pipeline for a 2-channel (stereo) microphone array (two physical PDM microphones on the laptop lid/bezel). Laptops with a 4-microphone array use sof-hda-generic-4ch.tplg, and single-microphone laptops use sof-hda-generic-1ch.tplg.
+* **2ch**: Configures the internal digital microphone (DMIC) capture pipeline for a 2-channel (stereo) microphone array (two physical PDM microphones on the laptop lid/bezel). Laptops with a **4-microphone array** use `sof-hda-generic-4ch.tplg`, and **single-microphone** laptops use `sof-hda-generic-1ch.tplg`.
 
 (Note: Make sure to copy `sof-hda-generic-2ch.tplg` from `sof-tplg/` rather than `sof-ipc4-tplg/`, because `sof-ipc4-tplg/` contains `IPC4` module blobs whereas `sof-tplg/` contains the `IPC3` topology used by your driver.)
 
-Check for an NHLT table with `acpidump -t | grep -i NHLT` when investigating the platform's microphone configuration. This checks only for the table; it does not identify the microphone count. Consult the decoded platform information and matching SOF topology documentation before choosing `sof-hda-generic-2ch.tplg` or `sof-hda-generic-4ch.tplg`. The 4-channel topology has not been validated by this project.
+Check for an NHLT table with `acpidump -t | grep -i NHLT` when investigating the platform's microphone configuration. This checks only for the table; it does not identify the microphone count. Consult the decoded platform information and matching SOF topology documentation before choosing `sof-hda-generic-2ch.tplg` or `sof-hda-generic-4ch.tplg`.
 
 ### Example of the Firmware Install
 
@@ -76,7 +61,10 @@ For the tested Tiger Lake setup, after extracting the archive:
 git clone --depth 1 https://github.com/thesofproject/sof-bin
 sudo mkdir -p /boot/firmware
 sudo cp sof-bin/v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri /boot/firmware/
-sudo cp sof-bin/v2.15.x/sof-ipc4-tplg-v2.15/sof-hda-generic-2ch.tplg /boot/firmware/
+# 2-channel microphone 
+sudo cp sof-bin/v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg /boot/firmware/
+# 4-channel microphone
+sudo cp sof-bin/v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-4ch.tplg /boot/firmware/
 make
 ```
 

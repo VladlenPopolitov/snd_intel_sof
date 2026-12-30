@@ -1,8 +1,12 @@
 # Intel SOF Audio for FreeBSD
 
-Current version: **0.1.1**.
+# Intel SOF Audio for FreeBSD (`snd_intel_sof`)
 
-An experimental FreeBSD kernel driver for Intel Sound Open Firmware (SOF) IPC3 audio controllers. The current development and test target is Tiger Lake-LP with an internal DMIC and an ALC255 speaker path. This is not a FreeBSD base driver or port.
+**Enables built-in digital microphones (DMIC), internal speakers, and 3.5 mm headphones on modern Intel laptops running FreeBSD where the standard `snd_hda(4)` driver has no microphone support.**
+
+Current version: **0.1.1** 
+
+*An experimental FreeBSD kernel driver for Intel Sound Open Firmware (SOF) IPC3 audio controllers.* The current development and test target is Tiger Lake-LP with an internal DMIC and an ALC255 speaker path. This is not a FreeBSD base driver or port yet.
 
 Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snapshot (`__FreeBSD_version` 1600034). Playback and capture smoke tests were run on FreeBSD 14.4. FreeBSD 15.2 runtime verification on Tiger Lake-LP with Realtek ALC255 and ALC287/ALC3306 has been reported; 16-CURRENT is build-only.
 
