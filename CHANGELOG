@@ -1,9 +1,13 @@
-0.1.1
-- Add 3.5 mm headphone output and unsolicited jack-sense speaker/headphone 
-  switching; physical plug/unplug switching remains unverified in the local
-  test session.
-- Build against FreeBSD 15.2 and a 16-CURRENT snapshot; FreeBSD 15.2 runtime
-  verification has been reported, while 16-CURRENT remains build-only.
-- Support raw firmware and topology loading from /boot/firmware/.
+0.1.2
+- Add hardware DMIC PGA gain/mute through mixer mic and rec; 0.00 mutes capture.
+- Harden iDisplay codec RIRB timeout handling during probe and suspend/resume.
+- Add 11 cAVS 2.x IPC3 PCI IDs for Comet Lake through Raptor Lake-S.
+- Document persistent post-mount boot handoff using loader.conf, rc.conf and rc.local.
+- Remove tracked scratch/diagnostic artifacts and ignore local firmware/test output.
 
-0.1.0 - original version.
+0.1.1
+- Add 3.5 mm headphone output and unsolicited jack-sense switching.
+- Support raw /boot/firmware/ loading and post-mount operation.
+- Report FreeBSD 15.2 runtime coverage; 16-CURRENT remains build-only.
+
+0.1.0 - Original release.

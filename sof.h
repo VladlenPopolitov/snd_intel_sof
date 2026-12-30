@@ -35,7 +35,7 @@
 #include <ipc/stream.h>
 #include <ipc/dai.h>
 
-#define SND_INTEL_SOF_VERSION	"0.1.1"
+#define SND_INTEL_SOF_VERSION	"0.1.2"
 
 extern int sof_debug;
 
@@ -281,6 +281,10 @@ struct sof_softc {
 	uint32_t		dmic_posn_off;
 	uint32_t		dmic_host_comp_id;
 	uint32_t		dmic_pga_comp_id;
+	int32_t			dmic_gain_min_db;
+	uint32_t		dmic_gain_step_db;
+	uint32_t		dmic_gain_steps;
+	uint32_t		dmic_gain_max;
 	uint32_t		dmic_pipe_id;
 	uint32_t		play_host_comp_id;
 	uint32_t		play_dai_comp_id;

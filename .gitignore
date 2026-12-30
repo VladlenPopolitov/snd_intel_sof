@@ -32,8 +32,10 @@ firmware/sof-bin-*
 firmware/*.ldc
 
 # Local test and diagnostic output
+*.bin
 *.raw
 *.wav
 *.log
 *.truss
-__pycache__/
+firmware_saved/
+sof-bin/

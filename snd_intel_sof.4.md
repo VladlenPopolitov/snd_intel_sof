@@ -4,12 +4,37 @@
 
 # SYNOPSIS
 
-To enable probing and disable the competing controller on the tested host, place the following lines in loader.conf(5):
+Persistent post-mount handoff uses the three files below. Install the module in `/boot/modules/` and enable it in `/boot/loader.conf`:
 
 ```sh
-hint.hdac.0.disabled="1"
+make
+sudo install -m 0555 ./snd_intel_sof.ko /boot/modules/
+sudo kldxref /boot/modules
+```
+
+```conf
+# /boot/loader.conf
 hw.snd_intel_sof.enable="1"
 ```
+
+```conf
+# /etc/rc.conf
+kld_list+="snd_intel_sof"
+```
+
+```sh
+# /etc/rc.local
+#!/bin/sh
+if devinfo -u | grep -q "hdac0"; then
+    devctl detach hdac0
+fi
+```
+
+```sh
+sudo chmod 0755 /etc/rc.local
+```
+
+Do not use `hint.hdac.0.disabled="1"`; it disables probing of the PCI `device_t` slot and requires an explicit `devctl enable`.
 
 Place matching IPC3 `sof-tgl.ri` and `sof-hda-generic-2ch.tplg` in `/boot/firmware/`, then load the driver after root is mounted. Identify the target controller with pciconf(8) and detach its competing driver only after confirming the device:
 
@@ -29,17 +54,15 @@ The snd_intel_sof driver provides full-duplex audio playback and internal digita
 
 On modern Intel laptops (such as Tiger Lake and newer platforms), built-in microphones use a Pulse-Density Modulation (PDM) interface connected directly to the cAVS Audio DSP rather than to an external High Definition Audio (HDA) codec. Because the standard FreeBSD snd_hda(4) driver only communicates with HDA codecs, internal microphones on these systems are unavailable without an SOF driver.
 
-The snd_intel_sof driver initializes the Intel cAVS Audio DSP, loads SOF firmware (sof-tgl) and an IPC3 audio topology (sof-hda-generic-2ch), enables the DSP's PDM DMIC capture pipeline, configures the external HDA codec routes for internal speakers and 3.5 mm analog headphones, and registers a sound(4) PCM and mixer device (/dev/dsp0 and /dev/mixer0). Version 0.1.1 supports automatic speaker/headphone switching through unsolicited jack-sense events and hardware master volume with active-output mute. USB audio is handled separately by snd_uaudio(4).
-
-The hardware PCM channels operate at a fixed 48 kHz sample rate in stereo S32_LE format. FreeBSD sound(4) virtual channels (vchans) automatically convert sample rates and formats for userland applications.
+The snd_intel_sof driver initializes the Intel cAVS Audio DSP, loads SOF firmware and an IPC3 topology, enables PDM DMIC capture, configures speaker/headphone routes, and registers sound(4) PCM and mixer devices. Version 0.1.2 supports hardware capture gain/mute through `mic` and `rec`, automatic 3.5 mm playback switching, expanded cAVS 2.x PCI IDs, and resilient iDisplay auxiliary codec probe handling on resume. USB audio remains handled by snd_uaudio(4).
 
 # HARDWARE
 
-The tested development target is the Intel Tiger Lake-LP cAVS 2.5 audio controller, PCI vendor `0x8086`, device `0xa0c8`, on one system with a Realtek ALC255 codec. The source also contains Alder Lake-P `0x51c8` and Raptor Lake-P `0x51ca` IDs, but those devices and their firmware are not validated by this project.
+The tested target is Intel Tiger Lake-LP cAVS 2.5, PCI vendor `0x8086`, device `0xa0c8`, with a Realtek ALC255/ALC287-family codec path. The source also registers Comet Lake-LP/H `0x02c8`/`0x06c8`, Ice Lake-LP `0x34c8`, Jasper Lake `0x4dc8`, Tiger Lake-H `0x43c8`, Alder Lake-P/M/N `0x51c8`/`0x51cc`/`0x54c8`, and Raptor Lake-P/S `0x51ca`/`0x7a50`. Those community IDs require separate hardware, firmware, and topology validation. Meteor Lake and later IPC4-only platforms are not included.
 
 # SYSCTL VARIABLES
 
-`hw.snd_intel_sof.version` is a read-only string reporting the driver version, currently `0.1.1`. It is separate from the kernel linker module revision.
+`hw.snd_intel_sof.version` is a read-only string reporting the driver version, currently `0.1.2`. It is separate from the kernel linker module revision.
 
 `hw.snd_intel_sof.debug` controls driver diagnostics: `0` disables debug logs, `1` enables lifecycle and trace-window messages, and `2` adds periodic polling and codec readbacks. It is also a loader tunable. `debug.bootverbose` enables driver attach/probe information where exposed by the running kernel; it does not by itself enable level-1/2 logs. `hw.snd.verbose` controls FreeBSD sound(4) diagnostic detail. Verbose settings can produce substantial log output.
 
@@ -69,6 +92,13 @@ ossplay -d /dev/dsp0 example.wav
 ossrecord -d/dev/dsp0 -c2 -s48000 -t3 capture.wav
 ```
 
+```sh
+mixer -f /dev/mixer1 mic=0.75
+mixer -f /dev/mixer1 rec=0.75
+mixer -f /dev/mixer1 mic=0.00
+mixer -f /dev/mixer1 rec=0.00
+```
+
 The examples assume unit 0 and installed OSS utilities. On the tested FreeBSD mixer, volume values use the normalized 0.0-1.0 scale.
 
 # DIAGNOSTICS
@@ -81,7 +111,7 @@ sound(4), snd_hda(4), snd_uaudio(4), devctl(8), kldload(8), loader.conf(5), mixe
 
 # HISTORY
 
-Version `0.1.1` adds analog headphone output and automatic jack-sense switching to the out-of-tree experimental FreeBSD driver. This Markdown draft is intended for review before conversion to mdoc(7); no FreeBSD release inclusion is claimed.
+Version `0.1.2` adds hardware DMIC PGA gain/mute, iDisplay RIRB resume resilience, 11 cAVS 2.x IPC3 PCI IDs, and persistent post-mount boot handoff to the out-of-tree experimental FreeBSD driver.
 
 # AUTHORS
 
@@ -89,4 +119,6 @@ Project contributors. Copyright holder and authorship information must be confir
 
 # CAVEATS
 
-Codec selection and route support are limited. Headphone playback has been heard on the tested Tiger Lake-LP/ALC255 system, but physical plug/unplug switching was not verified in the local test session. Automatic events require a headphone pin with presence detection and unsolicited-response support. Device-only suspend/resume has been exercised, but whole-system sleep/wake and audio continuity have not been verified. Nonzero capture RMS can be noise, not proof of microphone quality. Firmware and topology must match the IPC3 ABI and target hardware.
+Codec selection and route support are limited. `mic` and `rec` control the same DSP capture PGA, and the last setting determines gain. 3.5 mm headset output switching is supported only where the codec exposes valid jack sensing; TRRS headset microphones are not routed. Device-only suspend/resume has been exercised, but whole-system sleep/wake and audible continuity across suspend are not established. Firmware and topology must match the IPC3 ABI and target hardware.
+
+Plugging in a 3.5 mm headset switches playback to the headphones, but the headset microphone is not yet routed and capture continues through the laptop DMIC array.

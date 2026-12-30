@@ -55,52 +55,93 @@ Check for an NHLT table with `acpidump -t | grep -i NHLT` when investigating the
 
 These are examples found in a local sof-bin checkout, not a complete upstream compatibility list or minimum-version guarantee. This driver is IPC3-only and currently parses a specific HDA/DMIC topology. A firmware filename alone does not establish hardware support; use upstream release notes and the platform's matching topology.
 
-For the tested Tiger Lake setup, after extracting the archive:
+For the tested Tiger Lake setup, clone the pinned firmware release and copy the matching IPC3 inputs:
 
 ```sh
-git clone --depth 1 https://github.com/thesofproject/sof-bin
+git clone --depth 1 --branch v2026.09.2 https://github.com/thesofproject/sof-bin
+cd sof-bin
 sudo mkdir -p /boot/firmware
-sudo cp sof-bin/v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri /boot/firmware/
-# 2-channel microphone 
-sudo cp sof-bin/v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg /boot/firmware/
-# 4-channel microphone
-sudo cp sof-bin/v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-4ch.tplg /boot/firmware/
+sudo cp v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri /boot/firmware/
+sudo cp v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg /boot/firmware/
+cd ..
 make
 ```
 
 If the destination files already exist, compare them before replacing them. The driver first requests the base name through firmware(9); if unavailable, it reads `/boot/firmware/<name>.ri` or `.tplg`, then `/boot/firmware/intel/sof/<name>.ri` or `/boot/firmware/intel/sof-tplg/<name>.tplg`. Raw files must be regular files between 1 byte and 16 MiB. Tunable overrides are simple base names without paths or extensions.
 
+If you use a non-default firmware or topology filename (for example, `sof-hda-generic-4ch.tplg` on a 4-microphone laptop), specify the base name without directory paths or extensions before loading the driver:
+
+* At runtime (via kenv before kldload):
+
+```sh
+sudo kenv hw.snd_intel_sof.tplg="sof-hda-generic-4ch"
+# Optional, only if overriding the chip's default firmware name:
+sudo kenv hw.snd_intel_sof.fw="sof-tgl"
+```
+
+* At boot (in /boot/loader.conf):
+```conf
+hw.snd_intel_sof.tplg="sof-hda-generic-4ch"
+hw.snd_intel_sof.fw="sof-tgl"
+```
+
+
 ## Temporary Driver Handoff
 
-The SOF module's probe is disabled by default. Set its loader tunable before loading the module. Stop audio applications first; detaching a device interrupts its users.
+The SOF module's probe is disabled by default. First, find your Intel audio controller's driver unit (`hdac0`) and PCI location (`pci0:0:31:3`) with `pciconf(8)`:
+
+```sh
+pciconf -lv | grep -B 3 -i multimedia
+```
+
+Example output:
+
+```text
+hdac0@pci0:0:31:3:	class=0x040100 rev=0x20 hdr=0x00 vendor=0x8086 device=0xa0c8 ...
+    vendor     = 'Intel Corporation'
+    device     = 'Tiger Lake-LP Smart Sound Technology Audio Controller'
+    class      = multimedia
+```
+
+Stop any running audio applications, enable `snd_intel_sof`, detach the competing `hdac` device (using either its unit name `hdac0` or the `pci<D>:<B>:<S>:<F>` address from `pciconf -lv`), and load `snd_intel_sof.ko`:
 
 ```sh
 sudo kenv hw.snd_intel_sof.enable=1
-sudo devctl detach pci0:0:31:3
+sudo devctl detach hdac0
 sudo kldload ./snd_intel_sof.ko
 cat /dev/sndstat
 ```
 
-Replace the PCI address with the verified target. On the development host, detaching the `snd_hda(4)` controller and loading the SOF module caused a fresh probe. If the SOF module is already loaded, unloading/reloading it may be needed after detaching, provided it has no users. `devctl set driver` can force a driver binding, for example `sudo devctl set driver -f pci0:0:31:3 pcm`; `-f` detaches the existing driver. The SOF driver declares the newbus driver name `pcm`, which is not unique to this project, so verify the actual binding in `devinfo -rv` and `/dev/sndstat` rather than assuming this command selects SOF. Consult devctl(8) and retain a way to restore the prior driver.
+*(You can also pass the PCI location directly, for example `sudo devctl detach pci0:0:31:3`.)* If `snd_intel_sof.ko` was already loaded before detaching `hdac0`, unload and reload it (`sudo kldunload snd_intel_sof && sudo kldload ./snd_intel_sof.ko`) to trigger a fresh probe. To restore the built-in `snd_hda(4)` driver without rebooting, unload `snd_intel_sof` and rescan the PCI bus (`sudo kldunload snd_intel_sof && sudo devctl rescan pci0`).
 
-## Persistent Setup
+## Persistent Post-Mount Boot Setup
 
-Install the locally built driver in an appropriate kernel module directory and run `kldxref` for that directory. The raw-file path requires the root filesystem to be mounted before driver attach. For example, after installing the driver in `/boot/modules`:
+Do not use `hint.hdac.0.disabled="1"`. That hint marks the PCI `device_t` slot as disabled, so `newbus` skips normal probing and the SOF controller must later be enabled manually with `devctl enable`. It prevents a clean automatic handoff after root and `/boot/firmware/` become available.
 
-```conf
-# /boot/loader.conf
-hw.snd_intel_sof.enable="1"
-hint.hdac.0.disabled="1"
+Install the module after a successful build:
+
+```sh
+make
+sudo install -m 0555 ./snd_intel_sof.ko /boot/modules/
+sudo kldxref /boot/modules
 ```
 
-```conf
-# /etc/rc.conf: merge with existing entries
-kld_list="snd_intel_sof"
+Create `/etc/rc.local` with mode `0755` to detach the standard HDA controller after root and firmware become available (`sleep` required due to delay of snd_hda during detach, it depends on hardware state):
+
+```sh
+#!/bin/sh
+if devinfo -u | grep -q "hdac0"; then
+    devctl detach -f hdac0
+fi
+sleep 1
+kldload snd_intel_sof
 ```
 
-`snd_intel_sof_load="YES"` in `/boot/loader.conf` loads the driver early, but raw files are unavailable to this driver before root is mounted and automatic deferred reprobe is not implemented. Do not rely on that setting alone for raw firmware. If early loading is required, preload a compatible firmware(9) module before the driver; verify the boot sequence on the target system.
+```sh
+sudo chmod 0755 /etc/rc.local
+```
 
-Use `hint.hdac.0.disabled` only after verifying that `hdac0` is the competing controller on your machine; the unit number may differ. The setting is an early-boot, machine-specific handoff and can disable audio on that controller. If `snd_hda` is a loadable module, `devmatch_blocklist="snd_hda"` in `/etc/rc.conf` can prevent devmatch from automatically loading it. This blocklist does **not** disable a driver already built into the kernel or explicitly loaded by another mechanism. Preserve any existing `kld_list` and `devmatch_blocklist` entries. Reboot and confirm attachment; the example settings have not been verified on every FreeBSD configuration.
+Verify the actual competing device and PCM unit with `devinfo -rv` and `cat /dev/sndstat`; replace `hdac0` if your host uses a different unit.
 
 ## Using Audio
 
@@ -112,6 +153,6 @@ ossplay -d /dev/dsp0 example.wav
 ossrecord -d/dev/dsp0 -c2 -s48000 -t3 capture.wav
 ```
 
-The tested `mixer` uses normalized values between `0.0` and `1.0`. On supported jack-sense hardware, 3.5 mm analog headphones switch automatically with the speakers on plug/unplug; `vol=0.00` mutes whichever output is active. `vol` controls the detected DAC and output mute; `pcm` is software volume. In the development build, `mic` and `rec` control the same DSP capture PGA: the last setting determines the gain, even though sound(4) displays their values separately. Setting either to `0.00` mutes capture. The hardware PCM format is fixed at stereo S32_LE, 48 kHz; sound(4) virtual channels may convert application formats. Use the actual PCM unit reported by `/dev/sndstat`.
+The tested `mixer` uses normalized values between `0.0` and `1.0`. `mic` and `rec` control the DSP capture PGA (`Dmic0`) in hardware; `0.00` mutes capture. When a 3.5 mm headset is plugged in, playback switches to the headset output, while recording continues from the laptop internal DMIC array. A 3.5 mm TRRS headset microphone is not routed yet. `pcm` remains software playback volume, and `vol` controls the detected DAC/output mute. Use the actual PCM unit reported by `/dev/sndstat`.
 
-Headphone playback has been heard on the tested ALC255 system; a physical plug/unplug switching test remains outstanding in the local test session. Device-only suspend/resume has been tested, but whole-system sleep/wake and audible continuity across suspend are not established. See the [Testing Guide](TESTING.md) and [manual draft](../snd_intel_sof.4.md).
+Headphone playback has been heard on the tested ALC255 system; a physical plug/unplug switching test remains outstanding in the local test session. Device-only suspend/resume has been tested, but whole-system sleep/wake and audible continuity across suspend are not established. See the [Testing Guide](TESTING.md) and [manual draft](../snd_intel_sof.4.md)

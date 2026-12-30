@@ -150,6 +150,24 @@ struct snd_soc_tplg_dapm_graph_elem {
 	char source[SOF_TPLG_NAME_LEN];
 } __packed;
 
+struct sof_tplg_mixer_control {
+	uint32_t hdr_size;
+	uint32_t type;
+	char name[SOF_TPLG_NAME_LEN];
+	uint32_t access;
+	uint32_t ops[3];
+	uint32_t tlv_size;
+	uint32_t tlv_type;
+	int32_t min_db;
+	uint32_t step_db;
+	uint32_t mute;
+	uint32_t tlv_data[29];
+	uint32_t size;
+	uint32_t min;
+	uint32_t max;
+	uint32_t platform_max;
+} __packed;
+
 /* Helper wrappers combining vendor IPC3 structs with trailing UUID extension */
 struct sof_host_new_msg {
 	struct sof_ipc_comp_host host;
@@ -220,6 +238,12 @@ struct sof_parsed_widget {
 	uint32_t	sched_frames;
 	uint32_t	sched_time_domain;
 	uint32_t	sched_dynamic;
+	int32_t		pga_min_db;
+	uint32_t	pga_step_db;
+	uint32_t	pga_min;
+	uint32_t	pga_max;
+	uint32_t	pga_platform_max;
+	bool		has_pga_scale;
 	uint8_t		uuid[SOF_UUID_SIZE];
 	bool		has_uuid;
 	struct sof_ipc_dai_dmic_params dmic;
@@ -365,6 +389,47 @@ sof_ipc_tx(struct sof_softc *sc, const void *msg, size_t msg_len,
 	return (err);
 }
 
+static uint32_t
+sof_dmic_db_to_gain(int32_t db)
+{
+	static const uint32_t gains[] = {
+		207U, 233U, 261U, 293U, 328U, 369U, 414U, 464U,
+		521U, 584U, 655U, 735U, 825U, 926U, 1039U, 1165U,
+		1308U, 1467U, 1646U, 1847U, 2072U, 2325U, 2609U, 2927U,
+		3285U, 3685U, 4135U, 4640U, 5206U, 5841U, 6554U, 7353U,
+		8250U, 9257U, 10387U, 11654U, 13076U, 14672U, 16462U, 18471U,
+		20724U, 23253U, 26090U, 29274U, 32846U, 36854U, 41350U, 46396U,
+		52057U, 58409U, 65536U, 73533U, 82505U, 92572U, 103868U, 116541U,
+		130762U, 146717U, 164619U, 184706U, 207243U, 232531U, 260904U, 292739U,
+		328458U, 368536U, 413504U, 463959U, 520571U, 584090U, 655360U, 735326U,
+		825049U, 925721U, 1038676U, 1165413U, 1307615U, 1467168U, 1646190U, 1847055U,
+		2072430U, 2325305U, 2609035U, 2927386U, 3284581U, 3685360U, 4135042U, 4639593U,
+		5205710U, 5840902U, 6553600U,
+	};
+	uint32_t index, fraction;
+
+	db = MAX(-5000, MIN(db, 4000));
+	index = (uint32_t)(db + 5000) / 100;
+	fraction = (uint32_t)(db + 5000) % 100;
+	if (fraction == 0)
+		return (gains[index]);
+	return (gains[index] +
+	    ((gains[index + 1] - gains[index]) * fraction + 50) / 100);
+}
+
+static uint32_t
+sof_dmic_percent_to_gain(struct sof_softc *sc, unsigned value)
+{
+	value = MIN(value, 100U);
+	if (value == 0)
+		return (0);
+	if (sc->dmic_gain_step_db == 0)
+		return ((value * SOF_TPLG_PGA_MAX_VOL + 50) / 100);
+	return (sof_dmic_db_to_gain(sc->dmic_gain_min_db +
+	    (int32_t)(sc->dmic_gain_step_db *
+	    ((sc->dmic_gain_steps * value + 50) / 100))));
+}
+
 int
 sof_ipc_set_dmic_gain(struct sof_softc *sc, unsigned left, unsigned right)
 {
@@ -389,7 +454,9 @@ sof_ipc_set_dmic_gain(struct sof_softc *sc, unsigned left, unsigned right)
 	for (channel = 0; channel < sc->dmic_channels; channel++) {
 		value = MIN((channel & 1) == 0 ? left : right, 100U);
 		msg.chanv[channel].channel = channel;
-		msg.chanv[channel].value = (value * SOF_TPLG_PGA_MAX_VOL + 50) / 100;
+		msg.chanv[channel].value = sof_dmic_percent_to_gain(sc, value);
+		SOF_DBG(sc, "DMIC gain channel=%u percent=%u q16=0x%08x\n",
+		    channel, value, msg.chanv[channel].value);
 	}
 	return (sof_ipc_tx(sc, &msg, msg_len, &reply, sizeof(reply)));
 }
@@ -917,6 +984,8 @@ sof_tplg_init(struct sof_softc *sc)
 	int err = 0;
 
 	sc->dmic_pga_comp_id = 0;
+	sc->dmic_gain_step_db = 0;
+	sc->dmic_gain_max = SOF_TPLG_PGA_MAX_VOL;
 	widgets = malloc(sizeof(*widgets) * SOF_MAX_WIDGETS, M_DEVBUF,
 	    M_WAITOK | M_ZERO);
 
@@ -956,6 +1025,24 @@ sof_tplg_init(struct sof_softc *sc)
 					sof_parse_widget_tokens(pw,
 					    base + woff + sizeof(*tw),
 					    tw->priv.size);
+					if (pw->tplg_id == SND_SOC_TPLG_DAPM_PGA &&
+					    tw->num_kcontrols > 0 &&
+					    payload_end - wend >= sizeof(struct sof_tplg_mixer_control)) {
+						const struct sof_tplg_mixer_control *ctl =
+						    (const struct sof_tplg_mixer_control *)(base + wend);
+						if (ctl->hdr_size == 204 && ctl->type == 1 &&
+						    ctl->tlv_size == 136 && ctl->tlv_type == 1 &&
+						    ctl->size >= sizeof(*ctl) &&
+						    ctl->size <= payload_end - wend &&
+						    ctl->step_db != 0 && ctl->max >= ctl->min) {
+							pw->pga_min_db = ctl->min_db;
+							pw->pga_step_db = ctl->step_db;
+							pw->pga_min = ctl->min;
+							pw->pga_max = ctl->max;
+							pw->pga_platform_max = ctl->platform_max;
+							pw->has_pga_scale = true;
+						}
+					}
 
 					if (pw->tplg_id == SND_SOC_TPLG_DAPM_DAI_IN &&
 					    (pw->dai_type == SOF_DAI_INTEL_DMIC ||
@@ -1035,6 +1122,37 @@ sof_tplg_init(struct sof_softc *sc)
 		}
 		else if (widgets[i].tplg_id == SND_SOC_TPLG_DAPM_PGA)
 			dmic_pga = &widgets[i];
+	}
+	if (dmic_pga != NULL && dmic_pga->has_pga_scale) {
+		uint32_t max = dmic_pga->pga_max;
+		int64_t min_db, max_db;
+
+		if (dmic_pga->pga_platform_max != 0)
+			max = MIN(max, dmic_pga->pga_platform_max);
+		min_db = INT64_MAX;
+		max_db = INT64_MAX;
+		if (max <= 9000 && dmic_pga->pga_min <= 9000 &&
+		    dmic_pga->pga_step_db <= 9000) {
+			min_db = (int64_t)dmic_pga->pga_min_db +
+			    (int64_t)dmic_pga->pga_min * dmic_pga->pga_step_db;
+			max_db = (int64_t)dmic_pga->pga_min_db +
+			    (int64_t)max * dmic_pga->pga_step_db;
+		}
+		SOF_INFO(sc, "DMIC PGA '%s' min=%u max=%u platform_max=%u base_db=%d step_db=%u (centi-dB)\n",
+		    dmic_pga->name, dmic_pga->pga_min, dmic_pga->pga_max,
+		    dmic_pga->pga_platform_max, dmic_pga->pga_min_db,
+		    dmic_pga->pga_step_db);
+		if (max >= dmic_pga->pga_min && min_db >= -5000 &&
+		    max_db <= 4000 && max_db >= min_db) {
+			sc->dmic_gain_min_db = (int32_t)min_db;
+			sc->dmic_gain_step_db = dmic_pga->pga_step_db;
+			sc->dmic_gain_steps = max - dmic_pga->pga_min;
+			sc->dmic_gain_max = sof_dmic_db_to_gain((int32_t)max_db);
+			SOF_INFO(sc, "DMIC PGA range=%d..%d centi-dB max_q16=0x%08x\n",
+			    (int)min_db, (int)max_db, sc->dmic_gain_max);
+		} else {
+			device_printf(sc->dev, "unsupported DMIC PGA range; using unity maximum\n");
+		}
 	}
 
 	if (dmic_sched == NULL || dmic_host == NULL || dmic_buf == NULL ||
@@ -1142,7 +1260,7 @@ sof_tplg_init(struct sof_softc *sc)
 		msg.vol.config.frame_fmt = frame_fmt;
 		msg.vol.config.xrun_action = SOF_XRUN_STOP;
 		msg.vol.channels = sc->dmic_channels;
-		msg.vol.max_value = SOF_TPLG_PGA_MAX_VOL;
+		msg.vol.max_value = sc->dmic_gain_max;
 
 		err = sof_ipc_tx(sc, &msg, msg_len, &crep, sizeof(crep));
 		if (err != 0)
