@@ -410,4 +410,5 @@ static driver_t sof_driver = {
 
 DRIVER_MODULE(snd_intel_sof, pci, sof_driver, NULL, NULL);
 MODULE_DEPEND(snd_intel_sof, firmware, 1, 1, 1);
+MODULE_DEPEND(snd_intel_sof, acpi, 1, 1, 1);
 MODULE_VERSION(snd_intel_sof, 1);

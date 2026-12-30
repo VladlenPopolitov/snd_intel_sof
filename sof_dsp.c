@@ -10,6 +10,7 @@
 #include <sys/proc.h>
 #include <sys/taskqueue.h>
 #include <sys/vnode.h>
+#include <contrib/dev/acpica/include/acpi.h>
 
 /* PCI & HDA Controller Tuning Bits */
 #define SOF_PCI_PGCTL_LSRMD_DIS		(1U << 2)
@@ -69,6 +70,90 @@
 #define SOF_TIMEOUT_FW_READY_US		2000000
 #define SOF_TIMEOUT_FW_XFER_US		3000000
 #define SOF_HDA_CRST_SETTLE_US		1000
+
+#define SOF_NHLT_HEADER_SIZE		36U
+#define SOF_NHLT_ENDPOINT_SIZE		19U
+#define SOF_NHLT_FORMAT_SIZE		40U
+
+static uint32_t
+sof_nhlt_read32(const uint8_t *data)
+{
+	return ((uint32_t)data[0] | ((uint32_t)data[1] << 8) |
+	    ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24));
+}
+
+static uint8_t
+sof_nhlt_parse(const uint8_t *data, size_t length)
+{
+	size_t offset, end, pos;
+	uint32_t endpoint_length, config_size;
+	unsigned endpoints, formats, endpoint, format, channels;
+	uint8_t result = 0;
+
+	if (length < SOF_NHLT_HEADER_SIZE + 1)
+		return (0);
+	endpoints = data[SOF_NHLT_HEADER_SIZE];
+	offset = SOF_NHLT_HEADER_SIZE + 1;
+	for (endpoint = 0; endpoint < endpoints; endpoint++) {
+		if (length - offset < SOF_NHLT_ENDPOINT_SIZE + 4)
+			return (0);
+		endpoint_length = sof_nhlt_read32(data + offset);
+		if (endpoint_length < SOF_NHLT_ENDPOINT_SIZE + 5 ||
+		    endpoint_length > length - offset)
+			return (0);
+		end = offset + endpoint_length;
+		config_size = sof_nhlt_read32(data + offset + SOF_NHLT_ENDPOINT_SIZE);
+		pos = offset + SOF_NHLT_ENDPOINT_SIZE + 4;
+		if (config_size > end - pos || end - pos - config_size < 1)
+			return (0);
+		pos += config_size;
+		formats = data[pos++];
+		for (format = 0; format < formats; format++) {
+			if (end - pos < SOF_NHLT_FORMAT_SIZE + 4)
+				return (0);
+			channels = (unsigned)data[pos + 2] |
+			    ((unsigned)data[pos + 3] << 8);
+			config_size = sof_nhlt_read32(data + pos + SOF_NHLT_FORMAT_SIZE);
+			pos += SOF_NHLT_FORMAT_SIZE + 4;
+			if (config_size > end - pos)
+				return (0);
+			if (data[offset + 4] == 2 && data[offset + 17] == 1 &&
+			    (channels == 1 || channels == 2 || channels == 4) &&
+			    channels > result)
+				result = (uint8_t)channels;
+			pos += config_size;
+		}
+		offset = end;
+	}
+	return (result);
+}
+
+uint8_t
+sof_nhlt_detect_dmic_channels(struct sof_softc *sc)
+{
+	ACPI_TABLE_HEADER *header = NULL;
+	ACPI_STATUS status;
+	uint8_t channels;
+
+	status = AcpiGetTable("NHLT", 0, &header);
+	if (ACPI_FAILURE(status) || header == NULL) {
+		SOF_INFO(sc, "ACPI NHLT: table unavailable\n");
+		return (0);
+	}
+	if (header->Length < SOF_NHLT_HEADER_SIZE + 1) {
+		SOF_INFO(sc, "ACPI NHLT: table too short\n");
+		AcpiPutTable(header);
+		return (0);
+	}
+	channels = sof_nhlt_parse((const uint8_t *)header, header->Length);
+	AcpiPutTable(header);
+	if (channels != 0)
+		SOF_INFO(sc, "ACPI NHLT: detected %u-channel DMIC capture endpoint\n",
+		    channels);
+	else
+		SOF_INFO(sc, "ACPI NHLT: no supported DMIC capture endpoint\n");
+	return (channels);
+}
 
 struct sof_blob_load_task {
 	struct task task;
@@ -1579,6 +1664,36 @@ sof_dsp_playback_rawpos(struct sof_softc *sc)
 	return (pos == UINT32_MAX ? 0 : pos % SOF_PLAYBACK_RING_SIZE);
 }
 
+static const char *
+sof_nhlt_topology_name(struct sof_softc *sc, const char *override,
+    bool manual)
+{
+	if (override != NULL && override[0] != '\0')
+		return (override);
+	if (!manual && sc->nhlt_dmic_channels == 1)
+		return ("sof-hda-generic-1ch");
+	if (!manual && sc->nhlt_dmic_channels == 4)
+		return ("sof-hda-generic-4ch");
+	return (sc->chip->default_tplg);
+}
+
+static int
+sof_load_topology(struct sof_softc *sc, const char **name, bool manual)
+{
+	int error;
+
+	error = sof_load_blob(sc, *name, ".tplg", "sof-tplg", &sc->tplg_blob);
+	if (error == ENOENT && !manual &&
+	    strcmp(*name, sc->chip->default_tplg) != 0) {
+		SOF_INFO(sc, "topology '%s' not installed; retrying '%s'\n",
+		    *name, sc->chip->default_tplg);
+		*name = sc->chip->default_tplg;
+		error = sof_load_blob(sc, *name, ".tplg", "sof-tplg",
+		    &sc->tplg_blob);
+	}
+	return (error);
+}
+
 int
 sof_dsp_init(struct sof_softc *sc, const char *fw_override,
     const char *tplg_override)
@@ -1586,12 +1701,15 @@ sof_dsp_init(struct sof_softc *sc, const char *fw_override,
 	const char *fw_name, *tplg_name;
 	size_t cpd_off, payload_len;
 	uint32_t gcap, ppctl;
+	bool tplg_manual;
 	int err;
 
+	sc->nhlt_dmic_channels = sof_nhlt_detect_dmic_channels(sc);
+	tplg_manual = (tplg_override != NULL && tplg_override[0] != '\0') ||
+	    testenv("hw.snd_intel_sof.tplg");
 	fw_name = (fw_override != NULL && fw_override[0] != '\0') ?
 	    fw_override : sc->chip->default_fw;
-	tplg_name = (tplg_override != NULL && tplg_override[0] != '\0') ?
-	    tplg_override : sc->chip->default_tplg;
+	tplg_name = sof_nhlt_topology_name(sc, tplg_override, tplg_manual);
 
 	gcap = sof_hda_read4(sc, SOF_HDA_GCAP);
 	ppctl = sof_hda_read4(sc, SOF_HDA_PPCTL);
@@ -1620,7 +1738,7 @@ sof_dsp_init(struct sof_softc *sc, const char *fw_override,
 		goto fail;
 	}
 
-	err = sof_load_blob(sc, tplg_name, ".tplg", "sof-tplg", &sc->tplg_blob);
+	err = sof_load_topology(sc, &tplg_name, tplg_manual);
 	if (err != 0) {
 		device_printf(sc->dev, "topology '%s' load failed: %d\n", tplg_name, err);
 		goto fail;

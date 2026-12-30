@@ -45,11 +45,11 @@ Each part of the filename `sof-hda-generic-2ch.tplg` tells the SOF driver what h
 
 * **generic**: Works with any standard HDA codec across laptop vendors without requiring a model-specific DSP graph (unlike specialized topologies such as sof-tgl-rt711-rt1308.tplg or sof-adl-cs42l43.tplg).
 
-* **2ch**: Configures the internal digital microphone (DMIC) capture pipeline for a 2-channel (stereo) microphone array (two physical PDM microphones on the laptop lid/bezel). Laptops with a **4-microphone array** use `sof-hda-generic-4ch.tplg`, and **single-microphone** laptops use `sof-hda-generic-1ch.tplg`.
+* **2ch**: Configures the internal digital microphone (DMIC) capture pipeline for two channels. Other topology variants include `sof-hda-generic-1ch.tplg` and `sof-hda-generic-4ch.tplg`. Channel count does not necessarily equal the number of physical microphones.
 
 (Note: Make sure to copy `sof-hda-generic-2ch.tplg` from `sof-tplg/` rather than `sof-ipc4-tplg/`, because `sof-ipc4-tplg/` contains `IPC4` module blobs whereas `sof-tplg/` contains the `IPC3` topology used by your driver.)
 
-Check for an NHLT table with `acpidump -t | grep -i NHLT` when investigating the platform's microphone configuration. This checks only for the table; it does not identify the microphone count. Consult the decoded platform information and matching SOF topology documentation before choosing `sof-hda-generic-2ch.tplg` or `sof-hda-generic-4ch.tplg`.
+Without a topology override, the driver selects the largest supported 1-, 2-, or 4-channel DMIC capture format advertised by ACPI NHLT. If NHLT is unavailable or has no supported format, it selects `sof-hda-generic-2ch`. If an automatically selected 1- or 4-channel topology is missing, it retries the 2-channel topology. The detected format is not proof of the physical microphone count or of working capture; the 1- and 4-channel paths have not been verified on hardware. Check the matching SOF topology documentation and use an explicit override when needed.
 
 ### Example of the Firmware Install
 
@@ -69,7 +69,7 @@ make
 
 If the destination files already exist, compare them before replacing them. The driver first requests the base name through firmware(9); if unavailable, it reads `/boot/firmware/<name>.ri` or `.tplg`, then `/boot/firmware/intel/sof/<name>.ri` or `/boot/firmware/intel/sof-tplg/<name>.tplg`. Raw files must be regular files between 1 byte and 16 MiB. Tunable overrides are simple base names without paths or extensions.
 
-If you use a non-default firmware or topology filename (for example, `sof-hda-generic-4ch.tplg` on a 4-microphone laptop), specify the base name without directory paths or extensions before loading the driver:
+To override automatic topology selection or the default firmware filename, specify the base name without directory paths or extensions before loading the driver:
 
 * At runtime (via kenv before kldload):
 

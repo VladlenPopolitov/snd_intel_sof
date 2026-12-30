@@ -275,6 +275,7 @@ struct sof_softc {
 	/* Firmware & Topology state */
 	struct sof_fw_blob	fw_blob;
 	struct sof_fw_blob	tplg_blob;
+	uint8_t			nhlt_dmic_channels;
 	uint32_t		ipc_inbox_off;
 	uint32_t		ipc_outbox_off;
 	uint32_t		ipc_debug_off;
@@ -334,6 +335,7 @@ sof_dsp_write4(struct sof_softc *sc, bus_size_t off, uint32_t val)
 }
 
 /* Layer 1: DSP, IPC3 & Topology lifecycle (sof_dsp.c & sof_ipc.c) */
+uint8_t	sof_nhlt_detect_dmic_channels(struct sof_softc *sc);
 int	sof_dsp_init(struct sof_softc *sc, const char *fw_override,
 	    const char *tplg_override);
 void	sof_dsp_fini(struct sof_softc *sc);

@@ -6,7 +6,7 @@
 KMOD=	snd_intel_sof
 SRCS=	sof_pci.c sof_dsp.c sof_ipc.c sof_pcm.c sof_hda_codec.c
 SRCS+=	device_if.h bus_if.h pci_if.h channel_if.h mixer_if.h
-SRCS+=	vnode_if.h
+SRCS+=	vnode_if.h opt_acpi.h
 CFLAGS+= -I${.CURDIR}/vendor -DCONFIG_IPC_MAJOR_3=1 -DCONFIG_IPC_MAJOR_4=0
 
 
