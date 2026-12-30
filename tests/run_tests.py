@@ -95,6 +95,15 @@ def mixer_smoke():
             if not any(marker in line for line in rows):
                 raise RuntimeError(f"missing hardware mute readback: {marker}")
         print("PASS speaker pin mute readback 0x80", flush=True)
+        headphone = [re.search(r"headphone pin amp channel=\d+ readback=0x([0-9a-fA-F]+)", line)
+                     for line in rows]
+        headphone = [match for match in headphone if match is not None]
+        if headphone:
+            if any((int(match.group(1), 16) & 0x80) == 0 for match in headphone):
+                raise RuntimeError("headphone pin amp was not muted at zero volume")
+            print("PASS headphone pin mute readback", flush=True)
+        else:
+            print("SKIP headphone pin amp readback unavailable", flush=True)
     else:
         print("SKIP speaker pin mute readback (hw.snd_intel_sof.debug < 2)", flush=True)
     set_mixer("vol", 0.75)

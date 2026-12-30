@@ -1,10 +1,10 @@
 # Intel SOF Audio for FreeBSD
 
-Current version: **0.1.0**.
+Current version: **0.1.1**.
 
 An experimental FreeBSD kernel driver for Intel Sound Open Firmware (SOF) IPC3 audio controllers. The current development and test target is Tiger Lake-LP with an internal DMIC and an ALC255 speaker path. This is not a FreeBSD base driver or port.
 
-Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snapshot (`__FreeBSD_version` 1600034). Runtime smoke testing was performed on FreeBSD 14.4 only; build success does not establish runtime compatibility on 15.2 or 16-CURRENT.
+Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snapshot (`__FreeBSD_version` 1600034). Playback and capture smoke tests were run on FreeBSD 14.4. FreeBSD 15.2 runtime verification on Tiger Lake-LP with Realtek ALC255 and ALC287/ALC3306 has been reported; 16-CURRENT is build-only.
 
 ## Hardware
 
@@ -16,15 +16,15 @@ Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snap
 ## Features
 
 - Full-duplex playback and DMIC capture, with a fixed 48 kHz stereo S32_LE hardware PCM format. FreeBSD sound(4) virtual channels can convert application formats.
-- ALC255 speaker routing, DAC master gain and speaker-pin mute. Other codecs and routes are not guaranteed.
+- Analog speaker and 3.5 mm headphone routing with automatic unsolicited jack-sense switching (`GET_PIN_SENSE` / `SET_UNSOLICITED_ENABLE`), DAC master gain and active-output mute. Headphone playback has been heard on ALC255; physical plug/unplug switching has not yet been verified in the local test session. Other codec routes are not guaranteed.
 - PCI device suspend/resume with firmware and codec reinitialization. Device-only cycles have been tested; whole-system sleep/wake and active-stream continuity remain unverified.
 - Automated smoke and stress checks via `make test` and `make test-stress`.
 
 ## Roadmap
 
-- **0.1.0 (current):** Tiger Lake-LP (`8086:a0c8`) IPC3 full-duplex 48 kHz stereo S32_LE playback and PDM DMIC capture, ALC255 DAC volume and speaker pin mute, raw `/boot/firmware/` loading, PCI suspend/resume, and smoke/stress tests. Whole-system sleep/wake remains unverified.
-- **0.1.1 (planned):** 3.5 mm headphone output with unsolicited jack-sense auto-switching, hardware DMIC PGA gain through `mixer mic`/`rec`, and whole-system ACPI S3 sleep/wake validation.
-- **0.2.0 (planned):** Intel iDisplay HDMI/DisplayPort output (`iDisp1`-`iDisp3`) and hardware verification on Alder Lake-P (`8086:51c8`) and Raptor Lake-P (`8086:51ca`).
+- **0.1.0:** Tiger Lake-LP (`8086:a0c8`) IPC3 full-duplex playback and DMIC capture, ALC255 DAC volume and speaker pin mute, raw `/boot/firmware/` loading, PCI suspend/resume, and smoke/stress tests.
+- **0.1.1 (current):** 3.5 mm headphone output and unsolicited jack-sense speaker/headphone switching; reported FreeBSD 15.2 runtime verification on Tiger Lake-LP (`8086:a0c8`) with Realtek ALC255 and ALC287/ALC3306.
+- **0.2.0 (planned):** Hardware DMIC PGA gain through `mixer mic`/`rec`, whole-system ACPI S3 sleep/wake validation, Intel iDisplay HDMI/DisplayPort output (`iDisp1`-`iDisp3`), and hardware verification on Alder Lake-P (`8086:51c8`) and Raptor Lake-P (`8086:51ca`).
 - **1.0.0 (planned):** SOF IPC4 protocol support (`sof_ipc4`) and Intel ACE support for Meteor Lake, Arrow Lake, Lunar Lake and Panther Lake.
 
 ## Quick Start

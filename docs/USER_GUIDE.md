@@ -6,7 +6,7 @@ This experimental driver has been tested on one FreeBSD amd64 Tiger Lake-LP syst
 
 Use FreeBSD kernel source and build tools matching the running kernel. Install Python 3 for the test suite and the OSS utilities if needed:
 
-The driver has been compiled against FreeBSD 14.4, 15.2 and a 16-CURRENT source snapshot (`__FreeBSD_version` 1600034). Playback and capture smoke tests were run on FreeBSD 14.4; runtime operation on the other versions remains unverified. Build against the source matching your running kernel.
+The driver has been compiled against FreeBSD 14.4, 15.2 and a 16-CURRENT source snapshot (`__FreeBSD_version` 1600034). Playback and capture smoke tests were run on FreeBSD 14.4; FreeBSD 15.2 runtime verification on Tiger Lake-LP with Realtek ALC255 and ALC287/ALC3306 has been reported. Runtime operation on 16-CURRENT remains unverified. Build against the source matching your running kernel.
 
 ```sh
 sudo pkg install python3 oss
@@ -63,6 +63,8 @@ Each part of the filename `sof-hda-generic-2ch.tplg` tells the SOF driver what h
 * **2ch**: Configures the internal digital microphone (DMIC) capture pipeline for a 2-channel (stereo) microphone array (two physical PDM microphones on the laptop lid/bezel). Laptops with a 4-microphone array use sof-hda-generic-4ch.tplg, and single-microphone laptops use sof-hda-generic-1ch.tplg.
 
 (Note: Make sure to copy `sof-hda-generic-2ch.tplg` from `sof-tplg/` rather than `sof-ipc4-tplg/`, because `sof-ipc4-tplg/` contains `IPC4` module blobs whereas `sof-tplg/` contains the `IPC3` topology used by your driver.)
+
+Check for an NHLT table with `acpidump -t | grep -i NHLT` when investigating the platform's microphone configuration. This checks only for the table; it does not identify the microphone count. Consult the decoded platform information and matching SOF topology documentation before choosing `sof-hda-generic-2ch.tplg` or `sof-hda-generic-4ch.tplg`. The 4-channel topology has not been validated by this project.
 
 ### Example of the Firmware Install
 
@@ -122,6 +124,6 @@ ossplay -d /dev/dsp0 example.wav
 ossrecord -d/dev/dsp0 -c2 -s48000 -t3 capture.wav
 ```
 
-The tested `mixer` uses normalized values between `0.0` and `1.0`. `vol` controls the detected DAC and speaker-pin mute; `pcm` is software volume. Microphone and recording-level controls are not yet hardware gain controls. The hardware PCM format is fixed at stereo S32_LE, 48 kHz; sound(4) virtual channels may convert application formats. Use the actual PCM unit reported by `/dev/sndstat`.
+The tested `mixer` uses normalized values between `0.0` and `1.0`. On supported jack-sense hardware, 3.5 mm analog headphones switch automatically with the speakers on plug/unplug; `vol=0.00` mutes whichever output is active. `vol` controls the detected DAC and output mute; `pcm` is software volume. Microphone and recording-level controls are not yet hardware gain controls. The hardware PCM format is fixed at stereo S32_LE, 48 kHz; sound(4) virtual channels may convert application formats. Use the actual PCM unit reported by `/dev/sndstat`.
 
-Device-only suspend/resume has been tested, but whole-system sleep/wake, jack auto-switching and audible continuity across suspend are not established. See the [Testing Guide](TESTING.md) and [manual draft](../snd_intel_sof.4.md).
+Headphone playback has been heard on the tested ALC255 system; a physical plug/unplug switching test remains outstanding in the local test session. Device-only suspend/resume has been tested, but whole-system sleep/wake and audible continuity across suspend are not established. See the [Testing Guide](TESTING.md) and [manual draft](../snd_intel_sof.4.md).

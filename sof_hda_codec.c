@@ -45,10 +45,14 @@
 static int sof_hda_codec_walk(struct sof_softc *sc, uint8_t addr);
 static int sof_hda_codec_route(struct sof_softc *sc, uint8_t addr,
 	uint8_t group, uint8_t speaker, unsigned int node_start,
-	unsigned int node_end);
+	unsigned int node_end, bool headphone);
 static int sof_hda_codec_configure(struct sof_softc *sc, uint8_t addr,
 	uint8_t group, uint8_t speaker, uint8_t dac, const uint8_t *parent,
-	const uint8_t *selected);
+	const uint8_t *selected, bool headphone);
+static int sof_hda_codec_update_jack(struct sof_softc *sc);
+static void sof_hda_jack_task(void *arg, int pending);
+static int sof_codec_set8(struct sof_softc *sc, uint8_t addr, uint8_t nid,
+	uint16_t set_verb, uint16_t get_verb, uint8_t value, uint8_t mask);
 
 struct sof_rirb_entry {
 	uint32_t response;
@@ -108,6 +112,13 @@ sof_hda_codec_fini(struct sof_softc *sc)
 	struct sof_hda_codec *codec = &sc->codec;
 
 	if (codec->initialized) {
+		mtx_lock(&sc->mtx);
+		codec->hp_available = false;
+		sof_hda_write4(sc, SOF_HDA_INTCTL,
+		    sof_hda_read4(sc, SOF_HDA_INTCTL) & ~SOF_HDA_INTCTL_CIE);
+		bus_write_1(sc->hda_res, HDA_RIRBCTL, HDA_RING_RUN);
+		mtx_unlock(&sc->mtx);
+		taskqueue_drain(taskqueue_thread, &codec->jack_task);
 		mtx_lock(&codec->mtx);
 		codec->failed = true;
 		if (sof_codec_stop(sc) != 0) {
@@ -118,6 +129,7 @@ sof_hda_codec_fini(struct sof_softc *sc)
 		codec->initialized = false;
 		mtx_unlock(&codec->mtx);
 		mtx_destroy(&codec->mtx);
+		mtx_destroy(&codec->route_mtx);
 	}
 	if (codec->corb_loaded)
 		bus_dmamap_unload(codec->dma_tag, codec->corb_map);
@@ -189,6 +201,8 @@ sof_hda_codec_init(struct sof_softc *sc)
 	bus_write_1(sc->hda_res, HDA_RIRBSTS, 0x05);
 	bus_dmamap_sync(codec->dma_tag, codec->rirb_map, BUS_DMASYNC_PREREAD);
 	mtx_init(&codec->mtx, "sof codec", NULL, MTX_DEF);
+	mtx_init(&codec->route_mtx, "sof codec route", NULL, MTX_DEF);
+	TASK_INIT(&codec->jack_task, 0, sof_hda_jack_task, sc);
 	codec->initialized = true;
 	bus_write_1(sc->hda_res, HDA_RIRBCTL, HDA_RING_RUN);
 	bus_write_1(sc->hda_res, HDA_CORBCTL, HDA_RING_RUN);
@@ -233,7 +247,8 @@ sof_hda_codec_verb(struct sof_softc *sc, uint8_t codec_addr, uint8_t nid,
 	err = ETIMEDOUT;
 	for (elapsed = 0; elapsed < HDA_RING_TIMEOUT_US;
 	    elapsed += HDA_RING_POLL_US) {
-		if (bus_read_1(sc->hda_res, HDA_RIRBSTS) & HDA_RIRB_OVERRUN) {
+		if ((bus_read_1(sc->hda_res, HDA_RIRBSTS) & HDA_RIRB_OVERRUN) ||
+		    atomic_load_acq_int(&codec->rirb_overrun) != 0) {
 			err = EIO;
 			break;
 		}
@@ -252,6 +267,10 @@ sof_hda_codec_verb(struct sof_softc *sc, uint8_t codec_addr, uint8_t nid,
 			codec->rirb_rp = (codec->rirb_rp + 1) % codec->rirb_size;
 			value = le32toh(entries[codec->rirb_rp].response);
 			extended = le32toh(entries[codec->rirb_rp].extended);
+			if ((extended & HDA_RIRB_UNSOL) != 0) {
+				codec->jack_pending = true;
+				continue;
+			}
 			if ((extended & HDA_RIRB_UNSOL) == 0 &&
 			    (extended & 0x0f) == codec_addr) {
 				*response = value;
@@ -427,31 +446,37 @@ sof_hda_codec_walk(struct sof_softc *sc, uint8_t addr)
 				    addr, nid, index, length & 0xff, entries);
 			}
 		}
-		if (headphone >= 0)
-			SOF_TRACE(sc, "HDA codec %u: headphone pin=0x%02x\n",
-			    addr, headphone);
 		if (speaker < 0) {
 			device_printf(sc->dev, "HDA codec %u: no fixed speaker pin found\n", addr);
 			continue;
 		}
 		err = sof_hda_codec_route(sc, addr, group, speaker, node_start,
-		    node_end);
+		    node_end, false);
 		if (err != 0)
 			device_printf(sc->dev,
 			    "HDA codec %u: speaker route unavailable: %d\n", addr, err);
+		else if (headphone >= 0 && !sc->codec.hp_available) {
+			err = sof_hda_codec_route(sc, addr, group, headphone,
+			    node_start, node_end, true);
+			if (err != 0)
+				device_printf(sc->dev,
+				    "HDA codec %u: headphone route unavailable: %d\n",
+				    addr, err);
+		}
 	}
 	return (0);
 }
 
 static int
 sof_hda_codec_route(struct sof_softc *sc, uint8_t addr, uint8_t group,
-	uint8_t speaker, unsigned int node_start, unsigned int node_end)
+	uint8_t speaker, unsigned int node_start, unsigned int node_end,
+	bool headphone)
 {
 	uint8_t queue[256], parent[256], selected[256];
 	bool seen[256];
-	uint32_t caps, length, entries, pcm, formats;
+	uint32_t caps, length, entries, pcm, formats, pin_caps, response;
 	unsigned int head, tail, nid, index, stride, item, entry, previous;
-	unsigned int child, first, expanded, dac, format_node;
+	unsigned int child, first, expanded, dac, format_node, left, right;
 	int err;
 
 	memset(seen, 0, sizeof(seen));
@@ -528,14 +553,14 @@ sof_hda_codec_route(struct sof_softc *sc, uint8_t addr, uint8_t group,
 	    HDA_PARAM_PCM_CAPS, &pcm);
 	if (err != 0)
 		return (err);
-	SOF_INFO(sc, "HDA codec %u: speaker pin=0x%02x DAC=0x%02x PCM caps=0x%08x\n",
-	    addr, speaker, dac, pcm);
+	SOF_INFO(sc, "HDA codec %u: %s pin=0x%02x DAC=0x%02x PCM caps=0x%08x\n",
+	    addr, headphone ? "headphone" : "speaker", speaker, dac, pcm);
 	for (nid = dac; nid != speaker; nid = parent[nid])
 		SOF_TRACE(sc, "HDA codec %u route: 0x%02x -> 0x%02x input=%u\n",
 		    addr, nid, parent[nid], selected[nid]);
 	if ((caps & 1) == 0 || (pcm & 0x00080040) != 0x00080040) {
 		device_printf(sc->dev,
-		    "HDA codec %u: DAC 0x%02x does not support requested 48 kHz stereo 24-bit PCM; no speaker settings applied\n",
+		    "HDA codec %u: DAC 0x%02x does not support requested 48 kHz stereo 24-bit PCM; no route settings applied\n",
 		    addr, dac);
 		return (ENOTSUP);
 	}
@@ -545,19 +570,53 @@ sof_hda_codec_route(struct sof_softc *sc, uint8_t addr, uint8_t group,
 		return (err);
 	if ((formats & 1) == 0)
 		return (ENOTSUP);
+	for (nid = dac; nid != speaker; nid = parent[nid]) {
+		unsigned int downstream = parent[nid];
+
+		err = sof_hda_codec_verb(sc, addr, downstream, HDA_GET_PARAMETER,
+		    HDA_PARAM_WIDGET_CAPS, &caps);
+		if (err != 0)
+			return (err);
+		if (((caps >> 20) & 0x0f) != 3 &&
+		    ((caps >> 20) & 0x0f) != 4)
+			continue;
+		err = sof_hda_codec_verb(sc, addr, downstream, HDA_GET_PARAMETER,
+		    HDA_PARAM_CONNECTION_LENGTH, &length);
+		if (err != 0)
+			return (err);
+		if ((length & 0x7f) <= 1)
+			continue;
+		if (headphone && sc->codec.route_selected[downstream] &&
+		    sc->codec.route_selection[downstream] != selected[nid])
+			return (EBUSY);
+		if (!headphone) {
+			sc->codec.route_selected[downstream] = true;
+			sc->codec.route_selection[downstream] = selected[nid];
+		}
+	}
+	left = right = 75;
+	if (headphone && sc->codec.volume_available &&
+	    (err = sof_hda_codec_get_volume(sc, &left, &right)) != 0)
+		return (err);
 	err = sof_hda_codec_configure(sc, addr, group, speaker, dac, parent,
-	    selected);
+	    selected, headphone);
 	if (err != 0)
 		return (err);
 	err = sof_hda_codec_verb(sc, addr, dac, HDA_GET_PARAMETER,
 	    HDA_PARAM_WIDGET_CAPS, &caps);
-	if (err != 0 || (caps & 0x05) != 0x05)
-		return (err);
-	err = sof_hda_codec_verb(sc, addr, (caps & 0x08) ? dac : group,
-	    HDA_GET_PARAMETER, HDA_PARAM_OUTPUT_AMP_CAPS, &pcm);
 	if (err != 0)
 		return (err);
-	if (((pcm >> 8) & 0x7f) != 0) {
+	pcm = 0;
+	if ((caps & 0x05) == 0x05) {
+		err = sof_hda_codec_verb(sc, addr, (caps & 0x08) ? dac : group,
+		    HDA_GET_PARAMETER, HDA_PARAM_OUTPUT_AMP_CAPS, &pcm);
+		if (err != 0)
+			return (err);
+	}
+	if (headphone) {
+		sc->codec.hp_volume_steps = (pcm >> 8) & 0x7f;
+		sc->codec.hp_volume_mute = (pcm & 0x80000000U) != 0;
+	} else if (((pcm >> 8) & 0x7f) != 0) {
 		sc->codec.volume_codec = addr;
 		sc->codec.volume_node = dac;
 		sc->codec.volume_steps = (pcm >> 8) & 0x7f;
@@ -568,16 +627,70 @@ sof_hda_codec_route(struct sof_softc *sc, uint8_t addr, uint8_t group,
 	    HDA_PARAM_WIDGET_CAPS, &caps);
 	if (err != 0)
 		return (err);
+	if (headphone) {
+		sc->codec.hp_codec = addr;
+		sc->codec.hp_pin = speaker;
+		sc->codec.hp_dac = dac;
+		sc->codec.hp_stereo = (caps & 1) != 0;
+	} else {
+		sc->codec.pin_codec = addr;
+		sc->codec.pin_node = speaker;
+		sc->codec.pin_stereo = (caps & 1) != 0;
+	}
 	if ((caps & 0x04) != 0) {
 		err = sof_hda_codec_verb(sc, addr, (caps & 0x08) ? speaker : group,
 		    HDA_GET_PARAMETER, HDA_PARAM_OUTPUT_AMP_CAPS, &pcm);
 		if (err != 0)
 			return (err);
-		if ((pcm & 0x80000000U) != 0) {
-			sc->codec.pin_node = speaker;
-			sc->codec.pin_stereo = (caps & 1) != 0;
-			sc->codec.pin_mute_available = true;
-		}
+		if (headphone)
+			sc->codec.hp_mute_available = (pcm & 0x80000000U) != 0;
+		else
+			sc->codec.pin_mute_available = (pcm & 0x80000000U) != 0;
+	}
+	if (!headphone)
+		return (0);
+	err = sof_hda_codec_verb(sc, addr, speaker, HDA_GET_PARAMETER,
+	    HDA_PARAM_PIN_CAPS, &pin_caps);
+	if (err != 0)
+		return (err);
+	sc->codec.hp_amp_drive = (pin_caps & 0x08) != 0;
+	sc->codec.hp_presence = (pin_caps & 0x04) != 0;
+	sc->codec.hp_unsol = sc->codec.hp_presence && (caps & 0x80) != 0;
+	if (!sc->codec.hp_unsol)
+		device_printf(sc->dev,
+		    "HDA codec %u: headphone jack events unavailable\n", addr);
+	if (sc->codec.hp_unsol) {
+		err = sof_hda_codec_verb(sc, addr, speaker, 0x708, 0x81,
+		    &response);
+		if (err != 0)
+			return (err);
+		sof_hda_write4(sc, SOF_HDA_GCTL,
+		    sof_hda_read4(sc, SOF_HDA_GCTL) | (1U << 8));
+	}
+	mtx_lock(&sc->mtx);
+	sc->codec.hp_available = true;
+	mtx_unlock(&sc->mtx);
+	if (sc->codec.volume_available)
+		err = sof_hda_codec_set_volume(sc, left, right, &left, &right);
+	else {
+		mtx_lock(&sc->codec.route_mtx);
+		sc->codec.master_left = sc->codec.master_right = 75;
+		err = sof_hda_codec_update_jack(sc);
+		mtx_unlock(&sc->codec.route_mtx);
+	}
+	if (err != 0)
+		return (err);
+	if (sc->codec.hp_unsol) {
+		mtx_lock(&sc->mtx);
+		bus_write_1(sc->hda_res, HDA_RIRBSTS, 0x05);
+		bus_write_1(sc->hda_res, HDA_RIRBCTL, HDA_RING_RUN | 0x01);
+		if (!sc->suspended)
+			sof_hda_write4(sc, SOF_HDA_INTCTL,
+			    sof_hda_read4(sc, SOF_HDA_INTCTL) |
+			    SOF_HDA_INTCTL_CIE);
+		if (!sc->suspended)
+			taskqueue_enqueue(taskqueue_thread, &sc->codec.jack_task);
+		mtx_unlock(&sc->mtx);
 	}
 	return (0);
 }
@@ -619,52 +732,185 @@ sof_hda_codec_set_volume(struct sof_softc *sc, unsigned left, unsigned right,
     unsigned *actual_left, unsigned *actual_right)
 {
 	struct sof_hda_codec *codec = &sc->codec;
-	unsigned values[2], channel, gain;
+	unsigned values[2], channel, gain, node, count, steps;
 	uint32_t response;
 	uint16_t payload;
+	bool mute;
 	int err;
 
 	if (!codec->volume_available)
 		return (ENXIO);
+	mtx_lock(&codec->route_mtx);
 	values[0] = MIN(left, 100U);
 	values[1] = MIN(right, 100U);
-	for (channel = 0; channel < 2; channel++) {
-		gain = (values[channel] * codec->volume_steps + 50) / 100;
-		payload = 0x8000 | (channel == 0 ? 0x2000 : 0x1000) | gain;
-		if (values[channel] == 0 && codec->volume_mute)
-			payload |= 0x80;
-		err = sof_codec_verb16(sc, codec->volume_codec, codec->volume_node,
-		    0x3, payload, &response);
-		if (err != 0)
-			return (err);
-		err = sof_codec_verb16(sc, codec->volume_codec, codec->volume_node,
-		    0xb, 0x8000 | (channel == 0 ? 0x2000 : 0), &response);
-		if (err != 0 || (response & 0xff) != (payload & 0xff))
-			return (err != 0 ? err : EIO);
-	}
-	if (codec->pin_mute_available) {
-		for (channel = 0; channel < (codec->pin_stereo ? 2U : 1U); channel++) {
-			err = sof_codec_verb16(sc, codec->volume_codec, codec->pin_node,
-			    0xb, 0x8000 | (channel == 0 ? 0x2000 : 0), &response);
-			if (err != 0)
-				return (err);
-			gain = response & 0x7f;
+	count = codec->hp_available && codec->hp_dac != codec->volume_node &&
+	    codec->hp_volume_steps != 0 ? 2 : 1;
+	for (node = 0; node < count; node++) {
+		steps = node == 0 ? codec->volume_steps : codec->hp_volume_steps;
+		mute = node == 0 ? codec->volume_mute : codec->hp_volume_mute;
+		for (channel = 0; channel < 2; channel++) {
+			gain = (values[channel] * steps + 50) / 100;
 			payload = 0x8000 | (channel == 0 ? 0x2000 : 0x1000) | gain;
-			if (codec->pin_stereo ? values[channel] == 0 :
-			    values[0] == 0 && values[1] == 0)
+			if (values[channel] == 0 && mute)
 				payload |= 0x80;
-			err = sof_codec_verb16(sc, codec->volume_codec, codec->pin_node,
+			err = sof_codec_verb16(sc, node == 0 ? codec->volume_codec :
+			    codec->hp_codec, node == 0 ? codec->volume_node : codec->hp_dac,
 			    0x3, payload, &response);
 			if (err == 0)
-				err = sof_codec_verb16(sc, codec->volume_codec, codec->pin_node,
+				err = sof_codec_verb16(sc, node == 0 ? codec->volume_codec :
+				    codec->hp_codec, node == 0 ? codec->volume_node : codec->hp_dac,
 				    0xb, 0x8000 | (channel == 0 ? 0x2000 : 0), &response);
-			if (err != 0 || (response & 0xff) != (payload & 0xff))
-				return (err != 0 ? err : EIO);
-			SOF_TRACE(sc, "speaker pin amp channel=%u readback=0x%02x\n",
-			    channel, response & 0xff);
+			if (err != 0 || (response & 0xff) != (payload & 0xff)) {
+				err = err != 0 ? err : EIO;
+				goto out;
+			}
 		}
 	}
-	return (sof_hda_codec_get_volume(sc, actual_left, actual_right));
+	codec->master_left = values[0];
+	codec->master_right = values[1];
+	err = sof_hda_codec_update_jack(sc);
+	if (err == 0)
+		err = sof_hda_codec_get_volume(sc, actual_left, actual_right);
+out:
+	mtx_unlock(&codec->route_mtx);
+	return (err);
+}
+
+static int
+sof_codec_switch_pin(struct sof_softc *sc, uint8_t addr, uint8_t pin,
+    bool stereo, bool amp_mute, bool active, bool headphone)
+{
+	struct sof_hda_codec *codec = &sc->codec;
+	uint32_t response;
+	uint16_t payload;
+	unsigned channel;
+	bool muted;
+	int err;
+
+	if (!amp_mute) {
+		err = sof_hda_codec_verb(sc, addr, pin, 0xf07, 0, &response);
+		if (err != 0)
+			return (err);
+		muted = !active || (codec->master_left == 0 &&
+		    codec->master_right == 0);
+		return (sof_codec_set8(sc, addr, pin, 0x707, 0xf07,
+		    muted ? (response & ~0x40) : (response | 0x40), 0x40));
+	}
+	for (channel = 0; channel < (stereo ? 2U : 1U); channel++) {
+		err = sof_codec_verb16(sc, addr, pin, 0xb,
+		    0x8000 | (channel == 0 ? 0x2000 : 0), &response);
+		if (err != 0)
+			return (err);
+		muted = !active || (stereo ?
+		    (channel == 0 ? codec->master_left : codec->master_right) == 0 :
+		    codec->master_left == 0 && codec->master_right == 0);
+		payload = 0x8000 | (channel == 0 ? 0x2000 : 0x1000) |
+		    (response & 0x7f) | (muted ? 0x80 : 0);
+		err = sof_codec_verb16(sc, addr, pin, 0x3, payload, &response);
+		if (err == 0)
+			err = sof_codec_verb16(sc, addr, pin, 0xb,
+			    0x8000 | (channel == 0 ? 0x2000 : 0), &response);
+		if (err != 0 || (response & 0xff) != (payload & 0xff))
+			return (err != 0 ? err : EIO);
+		SOF_TRACE(sc, "%s pin amp channel=%u readback=0x%02x\n",
+		    headphone ? "headphone" : "speaker", channel, response & 0xff);
+	}
+	return (0);
+}
+
+static int
+sof_hda_codec_update_jack(struct sof_softc *sc)
+{
+	struct sof_hda_codec *codec = &sc->codec;
+	uint32_t response;
+	bool plugged;
+	int err;
+
+	mtx_assert(&codec->route_mtx, MA_OWNED);
+	plugged = false;
+	if (codec->hp_available && codec->hp_presence) {
+		err = sof_hda_codec_verb(sc, codec->hp_codec, codec->hp_pin,
+		    0xf09, 0, &response);
+		if (err != 0)
+			return (err);
+		plugged = (response & 0x80000000U) != 0;
+	}
+	if (codec->hp_available && (!codec->jack_known ||
+	    plugged != codec->hp_plugged))
+		SOF_INFO(sc, "HDA codec %u: headphone %s\n", codec->hp_codec,
+		    plugged ? "plugged" : "unplugged");
+	codec->hp_plugged = plugged;
+	codec->jack_known = true;
+	if (codec->hp_available && !plugged) {
+		err = sof_codec_switch_pin(sc, codec->hp_codec, codec->hp_pin,
+		    codec->hp_stereo, codec->hp_mute_available, false, true);
+		if (err != 0)
+			return (err);
+	}
+	if (codec->pin_node != 0) {
+		err = sof_codec_switch_pin(sc, codec->pin_codec, codec->pin_node,
+		    codec->pin_stereo, codec->pin_mute_available, !plugged, false);
+		if (err != 0)
+			return (err);
+	}
+	if (codec->hp_available && plugged)
+		return (sof_codec_switch_pin(sc, codec->hp_codec, codec->hp_pin,
+		    codec->hp_stereo, codec->hp_mute_available, true, true));
+	return (0);
+}
+
+static void
+sof_hda_jack_task(void *arg, int pending)
+{
+	struct sof_softc *sc = arg;
+	struct sof_hda_codec *codec = &sc->codec;
+	struct sof_rirb_entry *entries;
+	uint32_t extended;
+	uint16_t wp;
+	bool update;
+	int err;
+
+	(void)pending;
+	mtx_lock(&sc->mtx);
+	if (sc->suspended || !codec->hp_available) {
+		mtx_unlock(&sc->mtx);
+		return;
+	}
+	sc->active_ops++;
+	mtx_unlock(&sc->mtx);
+	mtx_lock(&codec->mtx);
+	update = codec->jack_pending;
+	codec->jack_pending = false;
+	wp = bus_read_2(sc->hda_res, HDA_RIRBWP) & 0xff;
+	if (atomic_load_acq_int(&codec->rirb_overrun) != 0 ||
+	    wp >= codec->rirb_size) {
+		codec->failed = true;
+		update = false;
+		device_printf(sc->dev, "HDA codec RIRB overrun or invalid write pointer\n");
+	} else {
+		entries = codec->rirb_kva;
+		bus_dmamap_sync(codec->dma_tag, codec->rirb_map, BUS_DMASYNC_POSTREAD);
+		while (codec->rirb_rp != wp) {
+			codec->rirb_rp = (codec->rirb_rp + 1) % codec->rirb_size;
+			extended = le32toh(entries[codec->rirb_rp].extended);
+			if ((extended & HDA_RIRB_UNSOL) != 0 &&
+			    (extended & 0x0f) == codec->hp_codec)
+				update = true;
+		}
+		bus_dmamap_sync(codec->dma_tag, codec->rirb_map, BUS_DMASYNC_PREREAD);
+	}
+	mtx_unlock(&codec->mtx);
+	if (update) {
+		mtx_lock(&codec->route_mtx);
+		err = sof_hda_codec_update_jack(sc);
+		mtx_unlock(&codec->route_mtx);
+		if (err != 0)
+			device_printf(sc->dev, "HDA headphone jack update failed: %d\n", err);
+	}
+	mtx_lock(&sc->mtx);
+	if (--sc->active_ops == 0)
+		cv_broadcast(&sc->quiesce_cv);
+	mtx_unlock(&sc->mtx);
 }
 
 static int
@@ -750,7 +996,7 @@ sof_codec_amp(struct sof_softc *sc, uint8_t addr, uint8_t group, uint8_t nid,
 static int
 sof_hda_codec_configure(struct sof_softc *sc, uint8_t addr, uint8_t group,
     uint8_t speaker, uint8_t dac, const uint8_t *parent,
-    const uint8_t *selected)
+	const uint8_t *selected, bool headphone)
 {
 	uint32_t caps, pin_caps, response, length;
 	unsigned int nid, downstream, type;
@@ -853,9 +1099,11 @@ sof_hda_codec_configure(struct sof_softc *sc, uint8_t addr, uint8_t group,
 	err = sof_hda_codec_verb(sc, addr, speaker, 0xf07, 0, &response);
 	if (err == 0)
 		err = sof_codec_set8(sc, addr, speaker, 0x707, 0xf07,
-		    (response & 0xff) | 0x40, 0x40);
+		    (response & 0xff) | 0x40 |
+		    (headphone && (pin_caps & 0x08) ? 0x80 : 0),
+		    0x40 | (headphone && (pin_caps & 0x08) ? 0x80 : 0));
 	if (err == 0)
-		SOF_INFO(sc, "HDA codec %u: speaker pin=0x%02x DAC=0x%02x configured\n",
-		    addr, speaker, dac);
+		SOF_INFO(sc, "HDA codec %u: %s pin=0x%02x DAC=0x%02x configured\n",
+		    addr, headphone ? "headphone" : "speaker", speaker, dac);
 	return (err);
 }

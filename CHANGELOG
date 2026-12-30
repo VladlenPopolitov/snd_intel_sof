@@ -1,1 +1,6 @@
+0.1.1
+- Add 3.5 mm headphone output and unsolicited jack-sense speaker/headphone switching; physical plug/unplug switching remains unverified in the local test session.
+- Build against FreeBSD 15.2 and a 16-CURRENT snapshot; FreeBSD 15.2 runtime verification has been reported, while 16-CURRENT remains build-only.
+- Support raw firmware and topology loading from /boot/firmware/.
+
 0.1.0 - original version.

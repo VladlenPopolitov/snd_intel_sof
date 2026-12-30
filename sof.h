@@ -17,6 +17,7 @@
 #include <sys/mutex.h>
 #include <sys/rman.h>
 #include <sys/firmware.h>
+#include <sys/taskqueue.h>
 #include <dev/sound/pcm/sound.h>
 
 #include <machine/bus.h>
@@ -34,7 +35,7 @@
 #include <ipc/stream.h>
 #include <ipc/dai.h>
 
-#define SND_INTEL_SOF_VERSION	"0.1.0"
+#define SND_INTEL_SOF_VERSION	"0.1.1"
 
 extern int sof_debug;
 
@@ -71,6 +72,7 @@ extern int sof_debug;
 #define SOF_HDA_INTCTL			0x20
 #define SOF_HDA_INTSTS			0x24
 #define SOF_HDA_INTCTL_GIE		(1U << 31)
+#define SOF_HDA_INTCTL_CIE		(1U << 30)
 #define SOF_HDA_PPCTL			0x804
 #define SOF_HDA_PPCTL_GPROCEN		(1U << 30)
 #define SOF_HDA_EM2			0x1030
@@ -173,6 +175,28 @@ struct sof_hda_codec {
 	bool		pin_mute_available;
 	bool		pin_stereo;
 	uint8_t		pin_node;
+	bool		hp_available;
+	bool		hp_plugged;
+	bool		hp_amp_drive;
+	uint8_t		hp_codec;
+	uint8_t		hp_pin;
+	uint8_t		hp_dac;
+	bool		hp_mute_available;
+	bool		hp_stereo;
+	bool		hp_presence;
+	bool		hp_unsol;
+	bool		jack_pending;
+	bool		jack_known;
+	uint8_t		hp_volume_steps;
+	bool		hp_volume_mute;
+	uint8_t		master_left;
+	uint8_t		master_right;
+	uint8_t		pin_codec;
+	uint8_t		route_selection[256];
+	bool		route_selected[256];
+	volatile u_int	rirb_overrun;
+	struct task	jack_task;
+	struct mtx	route_mtx;
 	struct mtx	mtx;
 };
 

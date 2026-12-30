@@ -120,7 +120,7 @@ sof_intr(void *arg)
 {
 	struct sof_softc *sc = arg;
 	uint32_t status;
-	uint8_t stream_status;
+	uint8_t stream_status, rirbsts;
 
 	mtx_lock(&sc->mtx);
 	if (sc->suspended) {
@@ -139,7 +139,17 @@ sof_intr(void *arg)
 		    SOF_HDA_SD7_BASE + SOF_HDA_SD_STS) & SOF_HDA_SD_STS_MASK) != 0);
 
 	sof_hda_write4(sc, SOF_HDA_INTSTS, status);
-	if ((status & (1U << 0)) == 0) {
+	if ((status & SOF_HDA_INTCTL_CIE) != 0) {
+		rirbsts = bus_read_1(sc->hda_res, 0x5d) & 0x05;
+		if (rirbsts != 0) {
+			if ((rirbsts & 0x04) != 0)
+				atomic_set_int(&sc->codec.rirb_overrun, 1);
+			bus_write_1(sc->hda_res, 0x5d, rirbsts);
+			if (sc->codec.hp_available)
+				taskqueue_enqueue(taskqueue_thread, &sc->codec.jack_task);
+		}
+	}
+	if ((status & ((1U << 0) | (1U << 7))) == 0) {
 		mtx_unlock(&sc->mtx);
 		return;
 	}

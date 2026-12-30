@@ -29,7 +29,7 @@ The snd_intel_sof driver provides full-duplex audio playback and internal digita
 
 On modern Intel laptops (such as Tiger Lake and newer platforms), built-in microphones use a Pulse-Density Modulation (PDM) interface connected directly to the cAVS Audio DSP rather than to an external High Definition Audio (HDA) codec. Because the standard FreeBSD snd_hda(4) driver only communicates with HDA codecs, internal microphones on these systems are unavailable without an SOF driver.
 
-The snd_intel_sof driver initializes the Intel cAVS Audio DSP, loads SOF firmware (sof-tgl) and an IPC3 audio topology (sof-hda-generic-2ch), enables the DSP's PDM DMIC capture pipeline, configures the external HDA codec route for internal speaker playback, and registers a sound(4) PCM and mixer device (/dev/dsp0 and /dev/mixer0). Hardware master volume and speaker pin mute are implemented for the discovered HDA codec output route.
+The snd_intel_sof driver initializes the Intel cAVS Audio DSP, loads SOF firmware (sof-tgl) and an IPC3 audio topology (sof-hda-generic-2ch), enables the DSP's PDM DMIC capture pipeline, configures the external HDA codec routes for internal speakers and 3.5 mm analog headphones, and registers a sound(4) PCM and mixer device (/dev/dsp0 and /dev/mixer0). Version 0.1.1 supports automatic speaker/headphone switching through unsolicited jack-sense events and hardware master volume with active-output mute. USB audio is handled separately by snd_uaudio(4).
 
 The hardware PCM channels operate at a fixed 48 kHz sample rate in stereo S32_LE format. FreeBSD sound(4) virtual channels (vchans) automatically convert sample rates and formats for userland applications.
 
@@ -39,7 +39,7 @@ The tested development target is the Intel Tiger Lake-LP cAVS 2.5 audio controll
 
 # SYSCTL VARIABLES
 
-`hw.snd_intel_sof.version` is a read-only string reporting the driver version, currently `0.1.0`. It is separate from the kernel linker module revision.
+`hw.snd_intel_sof.version` is a read-only string reporting the driver version, currently `0.1.1`. It is separate from the kernel linker module revision.
 
 `hw.snd_intel_sof.debug` controls driver diagnostics: `0` disables debug logs, `1` enables lifecycle and trace-window messages, and `2` adds periodic polling and codec readbacks. It is also a loader tunable. `debug.bootverbose` enables driver attach/probe information where exposed by the running kernel; it does not by itself enable level-1/2 logs. `hw.snd.verbose` controls FreeBSD sound(4) diagnostic detail. Verbose settings can produce substantial log output.
 
@@ -77,11 +77,11 @@ Inspect `dmesg` for firmware loading, `FW_READY`, topology creation, codec confi
 
 # SEE ALSO
 
-sound(4), snd_hda(4), devctl(8), kldload(8), loader.conf(5), mixer(8), mdoc(7), style(9)
+sound(4), snd_hda(4), snd_uaudio(4), devctl(8), kldload(8), loader.conf(5), mixer(8), mdoc(7), style(9)
 
 # HISTORY
 
-Version `0.1.0` is an out-of-tree experimental FreeBSD driver under active development. This Markdown draft is intended for review before conversion to mdoc(7); no FreeBSD release inclusion is claimed.
+Version `0.1.1` adds analog headphone output and automatic jack-sense switching to the out-of-tree experimental FreeBSD driver. This Markdown draft is intended for review before conversion to mdoc(7); no FreeBSD release inclusion is claimed.
 
 # AUTHORS
 
@@ -89,4 +89,4 @@ Project contributors. Copyright holder and authorship information must be confir
 
 # CAVEATS
 
-Only the stated Tiger Lake-LP/ALC255 configuration has been exercised; codec selection and route support are limited. Headphone jack auto-switching is not implemented. Device-only suspend/resume has been exercised, but whole-system sleep/wake and audio continuity have not been verified. Nonzero capture RMS can be noise, not proof of microphone quality. Firmware and topology must match the IPC3 ABI and target hardware.
+Codec selection and route support are limited. Headphone playback has been heard on the tested Tiger Lake-LP/ALC255 system, but physical plug/unplug switching was not verified in the local test session. Automatic events require a headphone pin with presence detection and unsolicited-response support. Device-only suspend/resume has been exercised, but whole-system sleep/wake and audio continuity have not been verified. Nonzero capture RMS can be noise, not proof of microphone quality. Firmware and topology must match the IPC3 ABI and target hardware.

@@ -486,7 +486,10 @@ sof_pcm_resume(struct sof_softc *sc)
 		}
 		sc->suspended = false;
 		sof_hda_write4(sc, SOF_HDA_INTCTL,
-		    SOF_HDA_INTCTL_GIE | (1U << 0) | (1U << 7));
+		    SOF_HDA_INTCTL_GIE | (1U << 0) | (1U << 7) |
+		    (sc->codec.hp_unsol ? SOF_HDA_INTCTL_CIE : 0));
+		if (sc->codec.hp_unsol)
+			taskqueue_enqueue(taskqueue_thread, &sc->codec.jack_task);
 	}
 	sc->quiescing = false;
 	cv_broadcast(&sc->quiesce_cv);
