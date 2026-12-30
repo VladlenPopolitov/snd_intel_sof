@@ -4,6 +4,8 @@ Current version: **0.1.0**.
 
 An experimental FreeBSD kernel driver for Intel Sound Open Firmware (SOF) IPC3 audio controllers. The current development and test target is Tiger Lake-LP with an internal DMIC and an ALC255 speaker path. This is not a FreeBSD base driver or port.
 
+Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snapshot (`__FreeBSD_version` 1600034). Runtime smoke testing was performed on FreeBSD 14.4 only; build success does not establish runtime compatibility on 15.2 or 16-CURRENT.
+
 ## Hardware
 
 | PCI ID | Controller | Status |

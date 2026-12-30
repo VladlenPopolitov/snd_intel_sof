@@ -6,6 +6,8 @@ This experimental driver has been tested on one FreeBSD amd64 Tiger Lake-LP syst
 
 Use FreeBSD kernel source and build tools matching the running kernel. Install Python 3 for the test suite and the OSS utilities if needed:
 
+The driver has been compiled against FreeBSD 14.4, 15.2 and a 16-CURRENT source snapshot (`__FreeBSD_version` 1600034). Playback and capture smoke tests were run on FreeBSD 14.4; runtime operation on the other versions remains unverified. Build against the source matching your running kernel.
+
 ```sh
 sudo pkg install python3 oss
 pciconf -lv | grep -A 4 -B 1 -i audio

@@ -558,16 +558,21 @@ sof_pcm_attach(struct sof_softc *sc)
 	if (!sc->dmic_pipe_ready || !sc->dmic_streaming)
 		return (ENXIO);
 
+#if __FreeBSD_version >= 1500027
+	pcm_init(sc->dev, sc);
+#endif
 	pcm_setflags(sc->dev,
 	    pcm_getflags(sc->dev) | SD_F_MPSAFE | SD_F_SOFTPCMVOL);
 	mixer_init(sc->dev, &sof_mixer_class, sc);
 
+#if __FreeBSD_version < 1500027
 	if (pcm_register(sc->dev, sc,
 	    (sc->play_pipe_ready && sof_dsp_playback_buffer(sc) != NULL) ? 1 : 0,
 	    1) != 0) {
 		device_printf(sc->dev, "pcm_register failed\n");
 		return (ENXIO);
 	}
+#endif
 
 	if (sc->play_pipe_ready && sof_dsp_playback_buffer(sc) != NULL &&
 	    pcm_addchan(sc->dev, PCMDIR_PLAY, &sof_chan_class, sc) != 0)
@@ -578,7 +583,15 @@ sof_pcm_attach(struct sof_softc *sc)
 	    device_get_nameunit(device_get_parent(sc->dev)),
 	    sc->play_pipe_ready && sof_dsp_playback_buffer(sc) != NULL ?
 	    "Intel SOF Audio" : "Intel SOF DMIC Capture");
+#if __FreeBSD_version >= 1500027
+	if (pcm_register(sc->dev, status) != 0) {
+		device_printf(sc->dev, "pcm_register failed\n");
+		(void)pcm_unregister(sc->dev);
+		return (ENXIO);
+	}
+#else
 	pcm_setstatus(sc->dev, status);
+#endif
 
 	sc->pcm_registered = true;
 	return (0);
