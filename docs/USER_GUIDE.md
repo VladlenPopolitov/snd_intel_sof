@@ -23,9 +23,9 @@ Download an official [sof-bin release](https://github.com/thesofproject/sof-bin/
 
 | Intel Platform | PCI ID(s) | Cloned `sof-bin` Firmware Path | Cloned `sof-bin` Topology Path | IPC Protocol | Driver Status |
 |---|---|---|---|---|---|
-| **Comet Lake** | `8086:02c8`, `8086:06c8` | `v2.2.x/sof-v2.2/intel-signed/sof-cml.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
-| **Ice Lake** | `8086:34c8` | `v2.2.x/sof-v2.2/intel-signed/sof-icl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
-| **Jasper Lake** | `8086:4dc8` | `v2.2.x/sof-v2.2/intel-signed/sof-jsl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | PCI ID not in table yet; untested |
+| **Comet Lake** | `8086:02c8`, `8086:06c8` | `v2.2.x/sof-v2.2/intel-signed/sof-cml.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | `8086:02c8`, `8086:06c8` in PCI table; untested  |
+| **Ice Lake** | `8086:34c8` | `v2.2.x/sof-v2.2/intel-signed/sof-icl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | `8086:34c8` in PCI table; untested  |
+| **Jasper Lake** | `8086:4dc8` | `v2.2.x/sof-v2.2/intel-signed/sof-jsl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | `8086:4dc8` in PCI table; untested  |
 | **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | **Tiger Lake-LP `8086:a0c8` tested & verified** |
 | **Alder Lake** | `8086:51c8`, `8086:51cc`, `8086:54c8` | `v2.2.x/sof-v2.2/intel-signed/sof-adl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51c8` in PCI table; untested |
 | **Raptor Lake** | `8086:51ca`, `8086:7a50` | `v2.2.x/sof-v2.2/intel-signed/sof-rpl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51ca` in PCI table; untested |

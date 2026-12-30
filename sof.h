@@ -54,9 +54,17 @@ extern int sof_debug;
 
 /* Supported Intel PCI Vendor / Device IDs */
 #define PCI_VENDOR_INTEL		0x8086
+#define PCI_DEVICE_INTEL_CML_LP		0x02c8	/* 10th Gen Comet Lake-LP */
+#define PCI_DEVICE_INTEL_CML_H		0x06c8	/* 10th Gen Comet Lake-H */
+#define PCI_DEVICE_INTEL_ICL_LP		0x34c8	/* 10th Gen Ice Lake-LP */
+#define PCI_DEVICE_INTEL_JSL			0x4dc8	/* 11th Gen Jasper Lake */
 #define PCI_DEVICE_INTEL_TGL_LP		0xa0c8	/* 11th Gen Tiger Lake-LP */
+#define PCI_DEVICE_INTEL_TGL_H		0x43c8	/* 11th Gen Tiger Lake-H */
 #define PCI_DEVICE_INTEL_ADL_P		0x51c8	/* 12th Gen Alder Lake-P */
+#define PCI_DEVICE_INTEL_ADL_M		0x51cc	/* 12th Gen Alder Lake-M */
+#define PCI_DEVICE_INTEL_ADL_N		0x54c8	/* 12th Gen Alder Lake-N */
 #define PCI_DEVICE_INTEL_RPL_P		0x51ca	/* 13th Gen Raptor Lake-P */
+#define PCI_DEVICE_INTEL_RPL_S		0x7a50	/* 13th/14th Gen Raptor Lake-S */
 
 /* PCI BARs & Power/Clock Config Registers */
 #define SOF_HDA_BAR			PCIR_BAR(0)
