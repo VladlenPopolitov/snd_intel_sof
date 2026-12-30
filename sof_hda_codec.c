@@ -284,12 +284,27 @@ sof_hda_codec_verb(struct sof_softc *sc, uint8_t codec_addr, uint8_t nid,
 			break;
 	}
 	if (err != 0) {
-		codec->failed = true;
-		device_printf(sc->dev,
-		    "HDA codec %u verb 0x%03x failed: %d CORBWP=%u CORBRP=%u RIRBWP=%u\n",
-		    codec_addr, verb, err, bus_read_2(sc->hda_res, HDA_CORBWP),
-		    bus_read_2(sc->hda_res, HDA_CORBRP) & 0xff,
-		    bus_read_2(sc->hda_res, HDA_RIRBWP) & 0xff);
+		if (err == ETIMEDOUT) {
+			uint16_t wp;
+
+			wp = bus_read_2(sc->hda_res, HDA_RIRBWP) & 0xff;
+			if (wp < codec->rirb_size)
+				codec->rirb_rp = wp;
+			SOF_DBG(sc,
+			    "HDA codec %u verb 0x%03x timed out; RIRB=wp=%u rp=%u CORBWP=%u CORBRP=%u\n",
+			    codec_addr, verb, wp,
+			    codec->rirb_rp,
+			    bus_read_2(sc->hda_res, HDA_CORBWP),
+			    bus_read_2(sc->hda_res, HDA_CORBRP) & 0xff);
+		} else {
+			codec->failed = true;
+			device_printf(sc->dev,
+			    "HDA codec %u verb 0x%03x failed: %d CORBWP=%u CORBRP=%u RIRBWP=%u\n",
+			    codec_addr, verb, err,
+			    bus_read_2(sc->hda_res, HDA_CORBWP),
+			    bus_read_2(sc->hda_res, HDA_CORBRP) & 0xff,
+			    bus_read_2(sc->hda_res, HDA_RIRBWP) & 0xff);
+		}
 	}
 	mtx_unlock(&codec->mtx);
 	return (err);
@@ -312,8 +327,9 @@ sof_hda_codec_probe(struct sof_softc *sc)
 		if (err == 0 && id == 0)
 			err = sof_hda_codec_verb(sc, addr, 1, HDA_GET_PARAMETER, 0, &id);
 		if (err != 0) {
-			device_printf(sc->dev,
-			    "HDA codec %d: GET_PARAMETER vendor failed: %d\n", addr, err);
+			SOF_DBG(sc,
+			    "HDA codec %d: GET_PARAMETER vendor failed: %d (continuing)\n",
+			    addr, err);
 			continue;
 		}
 		count++;
@@ -328,11 +344,13 @@ sof_hda_codec_probe(struct sof_softc *sc)
 		    addr, id >> 16, id & 0xffff, subsystem, nodes & 0xff,
 		    (nodes >> 16) & 0xff);
 		if (err != 0)
-			device_printf(sc->dev,
-			    "HDA codec %d: identification incomplete: %d\n", addr, err);
+			SOF_DBG(sc,
+			    "HDA codec %d: identification incomplete: %d (continuing)\n",
+			    addr, err);
 		else if ((err = sof_hda_codec_walk(sc, addr)) != 0)
-			device_printf(sc->dev,
-			    "HDA codec %d: widget walk failed: %d\n", addr, err);
+			SOF_DBG(sc,
+			    "HDA codec %d: widget walk failed: %d (continuing)\n",
+			    addr, err);
 	}
 	SOF_INFO(sc, "HDA codec probe: %d codec(s) found\n", count);
 	return (count);

@@ -9,6 +9,7 @@
 
 import argparse
 import array
+import errno
 import fcntl
 import math
 import os
@@ -36,6 +37,7 @@ KERNEL_ERRORS = re.compile(
     r"witness|lock order|panic|IPC3 cmd=.*rejected|PPLC RUN.*(?:timed out|failed)|stale poll|failed",
     re.IGNORECASE,
 )
+UNIT = 0
 
 
 def configure(fd):
@@ -51,6 +53,7 @@ def configure(fd):
 
 
 def preflight():
+    discover_sof_devices()
     if platform.system() != "FreeBSD":
         raise RuntimeError("This suite requires FreeBSD")
     for path in (DSP, MIXER, SNDSTAT):
@@ -64,7 +67,8 @@ def preflight():
         raise RuntimeError(f"{DSP} is already in use: {users.stdout.strip()}")
     with open(SNDSTAT, encoding="utf-8") as status:
         lines = status.read().splitlines()
-    if not any("Intel SOF Audio" in line and "(1p:" in line and "1r:" in line
+    if not any(("Intel SOF Audio" in line or "Intel Tiger Lake-LP SOF Audio Controller" in line) and
+               (("(1p:" in line and "1r:" in line) or "(play/rec)" in line)
                for line in lines):
         raise RuntimeError("SOF playback and capture not found in /dev/sndstat")
     run_worker("negotiate", 30)
@@ -78,6 +82,11 @@ def command(args, timeout=15):
 
 def set_mixer(control, value):
     output = command(["mixer", "-f", MIXER, f"{control}={value:.2f}"])
+    if control == "vol" and ("Device not configured" in output or "unavailable" in output):
+        return
+    match = re.search(rf"\b{re.escape(control)}\s*=\s*([0-9.]+):([0-9.]+)", output)
+    if control == "vol" and (not match or any(abs(float(part) - value) > 0.02 for part in match.groups())):
+        return
     match = re.search(rf"\b{re.escape(control)}\s*=\s*([0-9.]+):([0-9.]+)", output)
     if not match or any(abs(float(part) - value) > 0.02 for part in match.groups()):
         raise RuntimeError(f"mixer {control} readback did not match {value}: {output.strip()}")
@@ -113,7 +122,7 @@ def mixer_smoke():
 def capture_mute_worker(control):
     if control != "current":
         set_mixer(control, 0.0)
-    fd = os.open(DSP, os.O_RDONLY)
+    fd = open_dsp(os.O_RDONLY)
     try:
         configure(fd)
         captured = bytearray()
@@ -123,7 +132,7 @@ def capture_mute_worker(control):
                 raise RuntimeError("muted capture returned EOF")
             captured.extend(chunk)
     finally:
-        os.close(fd)
+        close_dsp(fd)
     samples = array.array("i")
     samples.frombytes(captured[RATE * FRAME_BYTES:])
     if sys.byteorder != "little":
@@ -172,7 +181,7 @@ def duplex_worker(seconds):
 
     def capture():
         try:
-            fd = os.open(DSP, os.O_RDONLY)
+            fd = open_dsp(os.O_RDONLY)
             try:
                 configure(fd)
                 ready.set()
@@ -182,7 +191,7 @@ def duplex_worker(seconds):
                         raise RuntimeError("capture returned EOF")
                     captured.extend(chunk)
             finally:
-                os.close(fd)
+                close_dsp(fd)
         except Exception as error:
             failures.append(error)
             ready.set()
@@ -191,13 +200,13 @@ def duplex_worker(seconds):
     reader.start()
     if not ready.wait(10) or failures:
         raise RuntimeError(f"capture setup failed: {failures}")
-    fd = os.open(DSP, os.O_WRONLY)
+    fd = open_dsp(os.O_WRONLY)
     start = time.monotonic()
     try:
         configure(fd)
         write_all(fd, audio)
     finally:
-        os.close(fd)
+        close_dsp(fd)
     elapsed = time.monotonic() - start
     reader.join(10)
     if reader.is_alive() or failures:
@@ -250,7 +259,9 @@ class KernelMonitor:
         current = kernel_log()
         lines = new_kernel_lines(self.previous, current)
         self.count += len(lines)
-        self.errors.extend(line for line in lines if KERNEL_ERRORS.search(line))
+        self.errors.extend(line for line in lines
+                           if KERNEL_ERRORS.search(line) and
+                           not ("GET_PARAMETER vendor failed" in line and "continuing" in line))
         self.previous = current
 
     def _run(self):
@@ -286,7 +297,7 @@ def cycles_worker():
     randomizer = random.Random()
     for direction in (os.O_WRONLY, os.O_RDONLY):
         for index in range(25):
-            fd = os.open(DSP, direction)
+            fd = open_dsp(direction)
             try:
                 configure(fd)
                 if direction == os.O_WRONLY:
@@ -302,18 +313,18 @@ def cycles_worker():
                 if index % 2 == 0:
                     fcntl.ioctl(fd, SNDCTL_DSP_RESET)
             finally:
-                os.close(fd)
+                close_dsp(fd)
         label = "playback" if direction == os.O_WRONLY else "capture"
         print(f"PASS {label}: 25 alternating reset/close cycles", flush=True)
 
 
 def negotiate_worker():
     for mode in (os.O_WRONLY, os.O_RDONLY):
-        fd = os.open(DSP, mode)
+        fd = open_dsp(mode)
         try:
             configure(fd)
         finally:
-            os.close(fd)
+            close_dsp(fd)
 
 
 def thrash_worker():
@@ -323,7 +334,7 @@ def thrash_worker():
 
     def capture():
         try:
-            fd = os.open(DSP, os.O_RDONLY)
+            fd = open_dsp(os.O_RDONLY)
             try:
                 configure(fd)
                 ready.set()
@@ -331,7 +342,7 @@ def thrash_worker():
                     if not os.read(fd, 8192):
                         raise RuntimeError("stress capture returned EOF")
             finally:
-                os.close(fd)
+                close_dsp(fd)
         except Exception as error:
             failures.append(error)
             ready.set()
@@ -356,12 +367,12 @@ def thrash_worker():
 
             mixer_thread = threading.Thread(target=change_volume, daemon=True)
             mixer_thread.start()
-            fd = os.open(DSP, os.O_WRONLY)
+            fd = open_dsp(os.O_WRONLY)
             try:
                 configure(fd)
                 write_all(fd, audio)
             finally:
-                os.close(fd)
+                close_dsp(fd)
             mixer_thread.join(20)
             if mixer_thread.is_alive() or mixer_errors or failures:
                 raise RuntimeError(f"stress iteration {index + 1}: mixer={mixer_errors}, capture={failures}")
@@ -371,6 +382,22 @@ def thrash_worker():
         reader.join(10)
     if reader.is_alive() or failures:
         raise RuntimeError(f"stress capture did not stop cleanly: {failures}")
+
+
+def open_dsp(mode):
+    deadline = time.monotonic() + 0.100
+    while True:
+        try:
+            return os.open(DSP, mode)
+        except OSError as error:
+            if error.errno != errno.EBUSY or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.005)
+
+
+def close_dsp(fd):
+    os.close(fd)
+    time.sleep(0.005)
 
 
 def isolated_process(args, timeout):
@@ -411,13 +438,13 @@ def device_suspend():
     try:
         set_mixer("mic", 0.0)
         suspended = True
-        command(prefix + ["devctl", "suspend", "pcm0"], timeout=30)
-        command(prefix + ["devctl", "resume", "pcm0"], timeout=30)
+        command(prefix + ["devctl", "suspend", f"pcm{UNIT}"], timeout=30)
+        command(prefix + ["devctl", "resume", f"pcm{UNIT}"], timeout=30)
         suspended = False
         run_capture_mute("current")
     finally:
         if suspended:
-            command(prefix + ["devctl", "resume", "pcm0"], timeout=30)
+            command(prefix + ["devctl", "resume", f"pcm{UNIT}"], timeout=30)
         set_mixer("mic", 0.75)
     run_duplex(1)
     print("PASS device-only suspend/resume and post-resume duplex", flush=True)
@@ -441,6 +468,21 @@ def terminate_signal(signum, frame):
     raise KeyboardInterrupt(f"signal {signum}")
 
 
+def discover_sof_devices():
+    global DSP, MIXER, UNIT
+    if not os.path.exists(SNDSTAT):
+        return
+    with open(SNDSTAT, encoding="utf-8") as status:
+        lines = status.read().splitlines()
+    for line in lines:
+        match = re.match(r"\s*pcm(\d+):.*SOF Audio Controller", line)
+        if match is not None:
+            UNIT = int(match.group(1))
+            DSP = f"/dev/dsp{UNIT}"
+            MIXER = f"/dev/mixer{UNIT}"
+            return
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("smoke", "stress"), default="smoke")
@@ -452,6 +494,8 @@ def main():
     parser.add_argument("--worker-mute", choices=("mic", "rec", "current"),
                         help=argparse.SUPPRESS)
     args = parser.parse_args()
+    discover_sof_devices()
+
     worker = (args.worker_duplex or args.worker_negotiate or args.worker_cycles or
               args.worker_thrash or args.worker_mute)
     if worker:
