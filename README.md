@@ -1,5 +1,3 @@
-# Intel SOF Audio for FreeBSD
-
 # Intel SOF Audio for FreeBSD (`snd_intel_sof`)
 
 **Enables built-in digital microphones (DMIC), internal speakers, and 3.5 mm headphones on modern Intel laptops running FreeBSD where the standard `snd_hda(4)` driver has no microphone support.**
@@ -45,15 +43,22 @@ Install FreeBSD kernel headers/source matching the running kernel, Python 3 for 
 ```sh
 git clone --depth 1 --branch v2026.09.2 https://github.com/thesofproject/sof-bin
 sudo mkdir -p /boot/firmware
+# firmare for Intel Tiger Lake and 2-channel microphone
 sudo cp sof-bin/v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri /boot/firmware/
 sudo cp sof-bin/v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg /boot/firmware/
 make
 sudo install -m 0555 ./snd_intel_sof.ko /boot/modules/
 sudo kldxref /boot/modules
+# unload current driver snd_hda
+sudo devctl detach hdac0
+# load snd_intel_sof
+sudo kenv hw.snd_intel_sof.enable=1
+sudo kldload snd_intel_sof
+# check status
 cat /dev/sndstat
 ```
 
-Review firmware license and redistribution terms before installing. Raw `/boot/firmware/` loading and persistent post-mount handoff are described in [User Guide](docs/USER_GUIDE.md).
+Review firmware license and redistribution terms before installing. Raw `/boot/firmware/` loading and persistent post-mount handoff are described in more details in [User Guide](docs/USER_GUIDE.md).
 
 ## Documentation
 
@@ -65,6 +70,4 @@ Review firmware license and redistribution terms before installing. Raw `/boot/f
 
 ## License and Release Notes
 
-Copyright (c) 2026 Vladlen Popolitov. The project is distributed under the [BSD-2-Clause](LICENSE) license. The upstream `vendor/ipc/` headers retain their individual BSD-3-Clause notices and are not relicensed by the project license; other third-party files and firmware retain their own licenses.
-
-Firmware and generated build products are ignored by Git. Existing tracked firmware or scratch files must be removed explicitly with `git rm`; `.gitignore` does not remove existing Git history or tracked files. Check repository history and redistribution rights before publishing.
+Copyright (c) 2026 Vladlen Popolitov. The project is distributed under the [BSD-2-Clause](LICENSE) license. The SOF upstream `vendor/ipc/` headers retain their individual BSD-3-Clause notices and are not relicensed by the project license; other third-party files and firmware retain their own licenses.
