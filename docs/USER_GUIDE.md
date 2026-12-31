@@ -128,6 +128,17 @@ sudo install -m 0555 ./snd_intel_sof.ko /boot/modules/
 sudo kldxref /boot/modules
 ```
 
+Enable it in `/boot/loader.conf` and reboot:
+```conf
+# /boot/loader.conf
+hw.snd_intel_sof.enable="1"
+```
+
+or run in command line:
+```sh
+kenv hw.snd_intel_sof.enable=1
+```
+
 Create `/etc/rc.local` with mode `0755` to detach the standard HDA controller after root and firmware become available (`sleep` required due to delay of snd_hda during detach, it depends on hardware state):
 
 ```sh
@@ -155,8 +166,8 @@ ossplay -d /dev/dsp0 example.wav
 ossrecord -d/dev/dsp0 -c2 -s48000 -t3 capture.wav
 ```
 
-The tested `mixer` uses normalized values between `0.0` and `1.0`. `mic` and `rec` control the DSP capture PGA (`Dmic0`) in hardware; `0.00` mutes capture. When a 3.5 mm headset is plugged in, playback switches to the headset output, while recording continues from the laptop internal DMIC array. A 3.5 mm TRRS headset microphone is not routed yet. `pcm` remains software playback volume, and `vol` controls the detected DAC/output mute. Use the actual PCM unit reported by `/dev/sndstat`.
+The tested `mixer` uses normalized values between `0.0` and `1.0`. `mic` and `rec` control the DMIC and headset DSP capture PGAs in hardware; `0.00` mutes capture. A detected 3.5 mm TRRS headset microphone uses the HDA1.IN capture pipeline and SD1; otherwise capture uses the internal DMIC on SD0. `pcm` remains software playback volume, and `vol` controls the detected DAC/output mute. Use the actual PCM unit reported by `/dev/sndstat`.
 
-The experimental `hw.snd_intel_sof.headset_mic` control sets the codec-side headset state: `-1` selects automatic detection, `0` forces the internal-mic state, and `1` forces the headset-mic state while the headphone jack is plugged in. It does **not** switch PCM capture to the headset: the HDA capture pipeline is not implemented yet. Automatic 4-pole versus 3-pole detection has not been validated; the ALC287 automatic state is unverified and defaults to internal. `mic` and `rec` also mirror gain and mute to the configured headset ADC.
+The experimental `hw.snd_intel_sof.headset_mic` control selects the capture source: `-1` uses automatic detection, `0` forces the internal DMIC, and `1` forces the headset microphone while the headphone jack is plugged in. For example, `sudo sysctl hw.snd_intel_sof.headset_mic=0` selects the internal microphone; set it back to `-1` for automatic selection. Switching is supported during capture. If the HDA capture pipeline is unavailable or the hardware PCM format is not 48 kHz stereo S32_LE, capture remains on the DMIC. Automatic 4-pole versus 3-pole discrimination has not been validated; ALC287 headset capture and automatic detection are unverified. `mic` and `rec` also mirror gain and mute to the configured headset ADC.
 
 Headphone playback has been heard on the tested ALC255 system; a physical plug/unplug switching test remains outstanding in the local test session. Device-only suspend/resume has been tested, but whole-system sleep/wake and audible continuity across suspend are not established. See the [Testing Guide](TESTING.md) and [manual draft](../snd_intel_sof.4.md)

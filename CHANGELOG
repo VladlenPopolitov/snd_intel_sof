@@ -1,3 +1,8 @@
+0.1.4
+- Add ALC255 TRRS headset capture through HDA1.IN and SD1 with live DMIC/headset source switching.
+- Mirror mic and rec gain/mute to the headset capture PGA and expose headset source selection through hw.snd_intel_sof.headset_mic.
+- Document unverified ALC287 headset capture and automatic 3-pole versus 4-pole discrimination.
+
 0.1.3
 - Select 1-, 2-, or 4-channel DMIC topologies using ACPI NHLT capture formats.
 - Retry missing topologies in descending advertised order and log retries unconditionally; preserve manual overrides.
@@ -16,3 +21,5 @@
 - Report FreeBSD 15.2 runtime coverage; 16-CURRENT remains build-only.
 
 0.1.0 - Original release.
+- Digital microphones input and PC speakers output.
+

@@ -22,6 +22,7 @@
 #include <dev/sound/pcm/sound.h>
 
 #include <machine/bus.h>
+#include <machine/atomic.h>
 #include <machine/resource.h>
 
 #include <dev/pci/pcireg.h>
@@ -36,7 +37,7 @@
 #include <ipc/stream.h>
 #include <ipc/dai.h>
 
-#define SND_INTEL_SOF_VERSION	"0.1.3"
+#define SND_INTEL_SOF_VERSION	"0.1.4"
 
 extern int sof_debug;
 
@@ -197,7 +198,7 @@ struct sof_hda_codec {
 	bool		hp_presence;
 	bool		hp_unsol;
 	bool		mic_available;
-	bool		headset_mic_plugged;
+	volatile u_int	headset_mic_plugged;
 	bool		mic_jack_known;
 	bool		mic_auto_detected;
 	uint8_t		mic_codec;

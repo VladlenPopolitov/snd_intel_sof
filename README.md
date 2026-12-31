@@ -1,8 +1,8 @@
 # Intel SOF Audio for FreeBSD (`snd_intel_sof`)
 
-**Enables built-in digital microphones (DMIC), internal speakers, and 3.5 mm headphones on modern Intel laptops running FreeBSD where the standard `snd_hda(4)` driver has no microphone support.**
+**Enables built-in digital microphones (DMIC), internal speakers, and 3.5 mm headset audio on supported Intel laptops running FreeBSD.**
 
-Current version: **0.1.3**
+Current version: **0.1.4**
 
 *An experimental FreeBSD kernel driver for Intel Sound Open Firmware (SOF) IPC3 audio controllers.* The development target is Tiger Lake-LP with an internal DMIC and ALC255/ALC287-family speaker/headphone paths. This is not a FreeBSD base driver or port.
 
@@ -22,9 +22,9 @@ Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snap
 ## Features
 
 - Full-duplex playback and DMIC capture, with a fixed 48 kHz stereo S32_LE hardware PCM format. FreeBSD sound(4) virtual channels can convert application formats.
-- Hardware DMIC PGA gain/mute through `mixer mic` and `mixer rec`; `0.00` mutes capture.
+- Hardware DMIC and headset capture PGA gain/mute through `mixer mic` and `mixer rec`; `0.00` mutes capture.
 - Automatic ACPI NHLT DMIC topology selection for advertised 1-, 2-, and 4-channel formats, with ordered missing-file fallback and unconditional `dmesg` retry notices. The 1- and 4-channel paths remain unverified on hardware.
-- Analog speaker and 3.5 mm headphone routing with unsolicited jack-sense switching. Headphone playback output switches automatically; a headset's TRRS microphone is not yet routed.
+- Analog speaker and 3.5 mm headphone routing with unsolicited jack-sense switching. A supported TRRS headset microphone is selected automatically when detected; `hw.snd_intel_sof.headset_mic` can select automatic (`-1`), internal DMIC (`0`), or headset (`1`, when plugged in). Headset capture has been tested on ALC255; ALC287 and 3-pole versus 4-pole discrimination remain unverified. Headset capture requires 48 kHz stereo S32_LE PCM; other DMIC formats continue to use the internal microphone.
 - iDisplay auxiliary codec RIRB timeouts are isolated during probe/resume so an unpowered codec does not fail an otherwise usable primary route.
 - PCI device suspend/resume with firmware and codec reinitialization.
 - Automated smoke and stress checks via `make test` and `make test-stress`.
@@ -34,7 +34,8 @@ Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snap
 - **0.1.0:** Tiger Lake-LP IPC3 full-duplex playback/capture, ALC255 DAC volume/speaker mute, raw `/boot/firmware/` loading, and smoke/stress tests.
 - **0.1.1:** 3.5 mm headphone output and unsolicited jack-sense switching.
 - **0.1.2:** Hardware DMIC PGA gain/mute, iDisplay RIRB resume resilience, expanded 11-ID cAVS 2.x IPC3 support, and post-mount persistent boot handoff.
-- **0.1.3 (current):** Automatic NHLT DMIC channel detection and ordered missing-file fallback across advertised formats, with unconditional `dmesg` retry notices.
+- **0.1.3:** Automatic NHLT DMIC channel detection and ordered missing-file fallback across advertised formats, with unconditional `dmesg` retry notices.
+- **0.1.4 (current):** TRRS headset microphone capture, active capture source switching, and mirrored capture gain/mute on the tested ALC255 system.
 - **0.2.0 (planned):** Whole-system ACPI S3 sleep/wake validation, iDisplay HDMI/DisplayPort audio, and further community hardware validation.
 - **1.0.0 (planned):** SOF IPC4 protocol support (`sof_ipc4`) and Intel ACE support for Meteor Lake and later platforms.
 

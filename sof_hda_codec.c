@@ -977,11 +977,11 @@ sof_hda_codec_update_jack(struct sof_softc *sc)
 			mic_plugged = true;
 		if (codec->headset_mic_mode == 0)
 			mic_plugged = false;
-		if (codec->headset_mic_plugged != mic_plugged)
+		if (atomic_load_acq_int(&codec->headset_mic_plugged) != mic_plugged)
 			SOF_INFO(sc, "HDA codec %u: headset mic %s (COEF 0x46=0x%04x)\n",
 			    codec->mic_codec, mic_plugged ? "plugged" : "unplugged",
 			    coef & 0xffff);
-		codec->headset_mic_plugged = mic_plugged;
+		atomic_store_rel_int(&codec->headset_mic_plugged, mic_plugged);
 	}
 	if (codec->hp_available && !plugged) {
 		err = sof_codec_switch_pin(sc, codec->hp_codec, codec->hp_pin,

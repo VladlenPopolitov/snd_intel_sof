@@ -35,7 +35,11 @@ struct sof_pcm_chan {
 	uint32_t		base_pos;
 	uint32_t		poll_ticks;
 	uint32_t		poll_generation;
+	uint8_t			*rec_buffer;
+	uint32_t		rec_source_pos;
+	uint32_t		rec_write_pos;
 	int			direction;
+	bool			rec_use_hda;
 	bool			running;
 	bool			was_running;
 };
@@ -69,6 +73,66 @@ sof_pcm_active_format(const struct sof_softc *sc)
 
 	afmt = (sc->dmic_fifo_bits == 32) ? AFMT_S32_LE : AFMT_S16_LE;
 	return (SND_FORMAT(afmt, sc->dmic_channels, 0));
+}
+
+static bool
+sof_pcm_want_hda(struct sof_pcm_chan *ch)
+{
+	return (ch->sc->hda_cap_ready && ch->sc->rec_hda_buf != NULL &&
+	    ch->sample_rate == SOF_DEFAULT_SAMPLE_RATE && ch->channels == 2 &&
+	    ch->frame_bytes == 8 &&
+	    atomic_load_acq_int(&ch->sc->codec.headset_mic_plugged) != 0);
+}
+
+static uint32_t
+sof_pcm_source_pos(struct sof_pcm_chan *ch, bool use_hda)
+{
+	uint32_t position;
+
+	position = use_hda ? sof_hda_read4(ch->sc,
+	    SOF_HDA_SD1_BASE + SOF_HDA_SD_LPIB) : sof_dsp_capture_rawpos(ch->sc);
+	if (position == UINT32_MAX)
+		return (ch->rec_source_pos);
+	position %= SOF_DMA_AUDIO_SIZE;
+	return (position - position % ch->frame_bytes);
+}
+
+static void
+sof_pcm_capture_update(struct sof_pcm_chan *ch)
+{
+	struct sof_softc *sc = ch->sc;
+	const uint8_t *source;
+	uint32_t position, remaining, chunk;
+	bool want_hda;
+
+	mtx_assert(&sc->mtx, MA_OWNED);
+	if (!ch->running || ch->rec_buffer == NULL)
+		return;
+	want_hda = sof_pcm_want_hda(ch);
+	position = sof_pcm_source_pos(ch, want_hda);
+	if (want_hda != ch->rec_use_hda) {
+		ch->rec_use_hda = want_hda;
+		ch->rec_source_pos = position;
+		SOF_DBG(sc, "capture source switched to %s at %u\n",
+		    want_hda ? "headset" : "DMIC", position);
+		return;
+	}
+	source = want_hda ? sc->rec_hda_buf :
+	    (const uint8_t *)sc->dma_kva + sc->dma_audio_off;
+	if (want_hda)
+		bus_dmamap_sync(sc->hda_cap_dma_tag, sc->hda_cap_dma_map,
+		    BUS_DMASYNC_POSTREAD);
+	remaining = (position + SOF_DMA_AUDIO_SIZE - ch->rec_source_pos) %
+	    SOF_DMA_AUDIO_SIZE;
+	while (remaining != 0) {
+		chunk = MIN(remaining, SOF_DMA_AUDIO_SIZE - ch->rec_source_pos);
+		chunk = MIN(chunk, SOF_DMA_AUDIO_SIZE - ch->rec_write_pos);
+		memcpy(ch->rec_buffer + ch->rec_write_pos,
+		    source + ch->rec_source_pos, chunk);
+		ch->rec_source_pos = (ch->rec_source_pos + chunk) % SOF_DMA_AUDIO_SIZE;
+		ch->rec_write_pos = (ch->rec_write_pos + chunk) % SOF_DMA_AUDIO_SIZE;
+		remaining -= chunk;
+	}
 }
 
 static void
@@ -118,6 +182,7 @@ sof_pcm_poll(void *arg)
 	if (!ch->running || ch->sc->suspended)
 		return;
 	generation = ch->poll_generation;
+	sof_pcm_capture_update(ch);
 
 	if (sof_debug >= 2 && ++ch->poll_ticks % SOF_PCM_POLL_HZ == 0) {
 		SOF_TRACE(ch->sc, "capture progress: base=%u raw=%u LPIB=%u SD_CTL=0x%x SD_STS=0x%x SPIBCTL=0x%x SPIB0=0x%x IRQs=%u INTSTS=0x%x\n",
@@ -187,9 +252,12 @@ sof_chan_init(kobj_t obj, void *devinfo, struct snd_dbuf *b,
 
 	callout_init_mtx(&ch->poll_callout, &sc->mtx, 0);
 
+	if (dir == PCMDIR_REC)
+		ch->rec_buffer = malloc(SOF_DMA_AUDIO_SIZE, M_DEVBUF, M_WAITOK | M_ZERO);
 	ring_kva = (dir == PCMDIR_PLAY) ? sof_dsp_playback_buffer(sc) :
-	    (uint8_t *)sc->dma_kva + sc->dma_audio_off;
+	    ch->rec_buffer;
 	if (sndbuf_setup(ch->buffer, ring_kva, SOF_DMA_AUDIO_SIZE) != 0) {
+		free(ch->rec_buffer, M_DEVBUF);
 		free(ch, M_DEVBUF);
 		return (NULL);
 	}
@@ -221,6 +289,7 @@ sof_chan_free(kobj_t obj, void *data)
 	mtx_unlock(&ch->sc->mtx);
 
 	callout_drain(&ch->poll_callout);
+	free(ch->rec_buffer, M_DEVBUF);
 	free(ch, M_DEVBUF);
 	return (0);
 }
@@ -282,7 +351,6 @@ sof_chan_trigger(kobj_t obj, void *data, int go)
 {
 	struct sof_pcm_chan *ch = data;
 	struct sof_softc *sc = ch->sc;
-	uint32_t raw_pos;
 	int err;
 
 	if (!PCMTRIG_COMMON(go))
@@ -327,9 +395,10 @@ sof_chan_trigger(kobj_t obj, void *data, int go)
 			break;
 		}
 		if (!ch->running) {
-			raw_pos = sof_dsp_capture_rawpos(sc);
 			mtx_lock(&sc->mtx);
-			ch->base_pos = raw_pos & ~(ch->frame_bytes - 1U);
+			ch->rec_use_hda = sof_pcm_want_hda(ch);
+			ch->rec_source_pos = sof_pcm_source_pos(ch, ch->rec_use_hda);
+			ch->rec_write_pos = 0;
 			ch->poll_generation++;
 			ch->running = true;
 			callout_reset(&ch->poll_callout,
@@ -363,7 +432,7 @@ static uint32_t
 sof_chan_getptr(kobj_t obj, void *data)
 {
 	struct sof_pcm_chan *ch = data;
-	uint32_t raw_pos, delta;
+	uint32_t raw_pos;
 
 	if (!sof_pcm_op_enter(ch->sc))
 		return (0);
@@ -379,11 +448,12 @@ sof_chan_getptr(kobj_t obj, void *data)
 		sof_pcm_op_exit(ch->sc);
 		return (raw_pos);
 	}
-	raw_pos = sof_dsp_capture_rawpos(ch->sc);
-	delta = (raw_pos + SOF_DMA_AUDIO_SIZE - ch->base_pos) %
-	    SOF_DMA_AUDIO_SIZE;
+	mtx_lock(&ch->sc->mtx);
+	sof_pcm_capture_update(ch);
+	raw_pos = ch->rec_write_pos;
+	mtx_unlock(&ch->sc->mtx);
 	sof_pcm_op_exit(ch->sc);
-	return (delta % ch->bufsize);
+	return (raw_pos % ch->bufsize);
 }
 
 static struct pcmchan_caps *
@@ -483,8 +553,8 @@ sof_pcm_resume(struct sof_softc *sc)
 	}
 	if (err == 0) {
 		if (rec != NULL && rec->was_running && sc->dmic_streaming) {
-			rec->base_pos = sof_dsp_capture_rawpos(sc) &
-			    ~(rec->frame_bytes - 1U);
+			rec->rec_use_hda = sof_pcm_want_hda(rec);
+			rec->rec_source_pos = sof_pcm_source_pos(rec, rec->rec_use_hda);
 			rec->running = true;
 			rec->poll_generation++;
 			callout_reset(&rec->poll_callout, MAX(1, hz / SOF_PCM_POLL_HZ),
