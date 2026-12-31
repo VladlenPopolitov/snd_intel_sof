@@ -76,6 +76,7 @@
 #define SOF_TKN_PROCESS_TYPE			900
 #define SOF_PROCESS_EQIIR			2
 #define SOF_EFFECT_PAYLOAD_MAX			128
+#define SOF_HDA_CAPTURE_PATH_MAX		16
 
 /* Topology & IPC3 Constants */
 #define SOF_TPLG_NAME_LEN		44
@@ -218,8 +219,7 @@ struct sof_buffer_new_msg {
 
 struct sof_effect_new_msg {
 	struct sof_ipc_comp_process proc;
-	struct sof_ipc_comp_ext ext;
-	uint8_t data[SOF_EFFECT_PAYLOAD_MAX];
+	uint8_t data[SOF_EFFECT_PAYLOAD_MAX + SOF_UUID_SIZE];
 } __packed;
 
 struct sof_dmic_gain_msg {
@@ -485,6 +485,7 @@ sof_ipc_set_dmic_gain(struct sof_softc *sc, unsigned left, unsigned right)
 	struct sof_ipc_reply reply;
 	size_t msg_len;
 	unsigned channel, value;
+	int error;
 
 	if (!sc->dsp_ready || sc->dmic_pga_comp_id == 0)
 		return (ENODEV);
@@ -506,7 +507,24 @@ sof_ipc_set_dmic_gain(struct sof_softc *sc, unsigned left, unsigned right)
 		SOF_DBG(sc, "DMIC gain channel=%u percent=%u q16=0x%08x\n",
 		    channel, value, msg.chanv[channel].value);
 	}
-	return (sof_ipc_tx(sc, &msg, msg_len, &reply, sizeof(reply)));
+	error = sof_ipc_tx(sc, &msg, msg_len, &reply, sizeof(reply));
+	if (error != 0 || !sc->hda_cap_ready || sc->hda_in_pga_comp_id == 0)
+		return (error);
+	msg_len = offsetof(struct sof_dmic_gain_msg, chanv) +
+	    2 * sizeof(msg.chanv[0]);
+	msg.rhdr.hdr.size = msg_len;
+	msg.comp_id = sc->hda_in_pga_comp_id;
+	msg.num_elems = 2;
+	for (channel = 0; channel < 2; channel++) {
+		value = MIN(channel == 0 ? left : right, 100U);
+		msg.chanv[channel].channel = channel;
+		msg.chanv[channel].value = sof_dmic_percent_to_gain(sc, value);
+	}
+	error = sof_ipc_tx(sc, &msg, msg_len, &reply, sizeof(reply));
+	if (error == 0)
+		SOF_DBG(sc, "HDA capture PGA comp=%u gain q16=0x%08x:0x%08x\n",
+		    msg.comp_id, msg.chanv[0].value, msg.chanv[1].value);
+	return (error);
 }
 
 static void
@@ -748,6 +766,146 @@ sof_init_comp_hdr(struct sof_ipc_comp *comp, struct sof_ipc_comp_ext *ext,
 		comp->hdr.size = (uint32_t)base_size;
 	}
 	return (comp->hdr.size);
+}
+
+static size_t
+sof_init_effect_msg(struct sof_effect_new_msg *msg,
+    const struct sof_parsed_widget *widget, uint32_t frame_fmt)
+{
+	struct sof_ipc_comp comp;
+	struct sof_ipc_comp_ext ext;
+	size_t payload_size, msg_size;
+
+	payload_size = widget->effect_payload_size;
+	if (widget->effect_type != SOF_PROCESS_EQIIR ||
+	    payload_size > SOF_EFFECT_PAYLOAD_MAX)
+		return (0);
+	memset(msg, 0, sizeof(*msg));
+	memset(&comp, 0, sizeof(comp));
+	memcpy(msg->data, widget->effect_payload, payload_size);
+	msg_size = sof_init_comp_hdr(&comp, &ext,
+	    sizeof(msg->proc) + payload_size,
+	    SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_COMP_NEW,
+	    widget->comp_id, SOF_COMP_EQ_IIR, widget);
+	memcpy(msg, &comp, sizeof(comp));
+	if (widget->has_uuid)
+		memcpy(msg->data + payload_size, &ext, sizeof(ext));
+	msg->proc.config.hdr.size = sizeof(msg->proc.config);
+	msg->proc.config.periods_sink = widget->periods_sink;
+	msg->proc.config.periods_source = widget->periods_source;
+	msg->proc.config.frame_fmt = frame_fmt;
+	msg->proc.config.xrun_action = SOF_XRUN_STOP;
+	msg->proc.size = payload_size;
+	msg->proc.type = widget->effect_type;
+	return (msg_size);
+}
+
+struct sof_hda_capture_path {
+	struct sof_parsed_widget *widgets[SOF_HDA_CAPTURE_PATH_MAX];
+	struct sof_parsed_widget *scheduler;
+	size_t count;
+};
+
+static int
+sof_find_hda_capture_path(const uint8_t *base, size_t total,
+    struct sof_parsed_widget *widgets, size_t nwidgets,
+    struct sof_hda_capture_path *path)
+{
+	struct sof_parsed_widget *current, *next;
+	const struct snd_soc_tplg_hdr *hdr;
+	const struct snd_soc_tplg_dapm_graph_elem *edge;
+	size_t index, off, start, end, pos, matches;
+	unsigned int pga_count;
+
+	memset(path, 0, sizeof(*path));
+	current = NULL;
+	for (index = 0; index < nwidgets; index++) {
+		if (strcmp(widgets[index].name, "HDA1.IN") != 0)
+			continue;
+		if (current != NULL)
+			return (EINVAL);
+		current = &widgets[index];
+	}
+	if (current == NULL)
+		return (ENOENT);
+	if (current->tplg_id != SND_SOC_TPLG_DAPM_DAI_IN ||
+	    current->dai_type != SOF_DAI_INTEL_HDA ||
+	    current->dai_index != 1 || current->direction != SOF_IPC_STREAM_CAPTURE)
+		return (EINVAL);
+	for (index = 0; index < nwidgets; index++) {
+		if (widgets[index].pipe_id != current->pipe_id ||
+		    widgets[index].tplg_id != SND_SOC_TPLG_DAPM_SCHEDULER ||
+		    strcmp(widgets[index].sname, current->name) != 0)
+			continue;
+		if (path->scheduler != NULL)
+			return (EINVAL);
+		path->scheduler = &widgets[index];
+	}
+	if (path->scheduler == NULL)
+		return (ENOENT);
+	path->widgets[path->count++] = current;
+	pga_count = 0;
+	for (;;) {
+		next = NULL;
+		matches = 0;
+		for (off = 0; off < total; off = end) {
+			if (total - off < sizeof(*hdr))
+				return (EINVAL);
+			hdr = (const struct snd_soc_tplg_hdr *)(base + off);
+			if (hdr->magic != SND_SOC_TPLG_MAGIC ||
+			    hdr->size < sizeof(*hdr) || hdr->size > total - off)
+				return (EINVAL);
+			start = off + hdr->size;
+			if (hdr->payload_size > total - start)
+				return (EINVAL);
+			end = start + hdr->payload_size;
+			if (hdr->type != SND_SOC_TPLG_TYPE_DAPM_GRAPH ||
+			    hdr->index != current->pipe_id)
+				continue;
+			if (hdr->count > hdr->payload_size / sizeof(*edge))
+				return (EINVAL);
+			for (pos = 0; pos < hdr->count; pos++) {
+				edge = (const struct snd_soc_tplg_dapm_graph_elem *)
+				    (base + start + pos * sizeof(*edge));
+				if (strncmp(edge->source, current->name, SOF_TPLG_NAME_LEN) != 0)
+					continue;
+				matches++;
+				for (index = 0; index < nwidgets; index++) {
+					if (widgets[index].pipe_id == current->pipe_id &&
+					    strncmp(edge->sink, widgets[index].name,
+					    SOF_TPLG_NAME_LEN) == 0) {
+						if (next != NULL)
+							return (EINVAL);
+						next = &widgets[index];
+					}
+				}
+			}
+		}
+		if (matches != 1 || next == NULL)
+			return (EINVAL);
+		if ((current->tplg_id == SND_SOC_TPLG_DAPM_BUFFER) ==
+		    (next->tplg_id == SND_SOC_TPLG_DAPM_BUFFER))
+			return (EINVAL);
+		for (index = 0; index < path->count; index++)
+			if (path->widgets[index] == next)
+				return (EINVAL);
+		if (path->count == SOF_HDA_CAPTURE_PATH_MAX)
+			return (E2BIG);
+		if (next->tplg_id == SND_SOC_TPLG_DAPM_PGA)
+			pga_count++;
+		else if (next->tplg_id == SND_SOC_TPLG_DAPM_EFFECT &&
+		    (next->effect_type != SOF_PROCESS_EQIIR ||
+		    next->effect_payload_size == 0))
+			return (EINVAL);
+		else if (next->tplg_id != SND_SOC_TPLG_DAPM_BUFFER &&
+		    next->tplg_id != SND_SOC_TPLG_DAPM_EFFECT &&
+		    next->tplg_id != SND_SOC_TPLG_DAPM_AIF_OUT)
+			return (EINVAL);
+		path->widgets[path->count++] = next;
+		if (next->tplg_id == SND_SOC_TPLG_DAPM_AIF_OUT)
+			return (pga_count == 1 && strcmp(next->name, "PCM0C") == 0 ? 0 : EINVAL);
+		current = next;
+	}
 }
 
 static int
@@ -1013,6 +1171,215 @@ SOF_DBG(sc, "MIXER1.0 COMP_NEW comp=%u sink_periods=%u source_periods=%u frame_f
 	return (0);
 }
 
+void
+sof_hda_capture_graph_free(struct sof_softc *sc)
+{
+	struct sof_ipc_free msg;
+	struct sof_ipc_reply reply;
+	struct sof_ipc_dai_config cfg;
+	unsigned int pass, index;
+	int error;
+
+	if (sc->hda_cap_dai_configured) {
+		memset(&cfg, 0, sizeof(cfg));
+		cfg.hdr.size = sizeof(cfg);
+		cfg.hdr.cmd = SOF_IPC_GLB_DAI_MSG | SOF_IPC_DAI_CONFIG;
+		cfg.type = SOF_DAI_INTEL_HDA;
+		cfg.dai_index = 1;
+		cfg.flags = SOF_DAI_CONFIG_FLAGS_HW_FREE;
+		cfg.hda.link_dma_ch = UINT32_MAX;
+		error = sof_ipc_tx(sc, &cfg, sizeof(cfg), &reply, sizeof(reply));
+		if (error != 0) {
+			device_printf(sc->dev, "HDA capture DAI HW_FREE failed: %d\n", error);
+			return;
+		}
+		sc->hda_cap_dai_configured = false;
+	}
+	memset(&msg, 0, sizeof(msg));
+	msg.hdr.size = sizeof(msg);
+	for (pass = 0; pass < 2; pass++) {
+		for (index = sc->hda_cap_count; index > 0; index--) {
+			if (sc->hda_cap_ids[index - 1] == 0)
+				continue;
+			if (sc->hda_cap_is_buffer[index - 1] != (pass == 1))
+				continue;
+			msg.hdr.cmd = SOF_IPC_GLB_TPLG_MSG | (pass == 0 ?
+			    SOF_IPC_TPLG_COMP_FREE : SOF_IPC_TPLG_BUFFER_FREE);
+			msg.id = sc->hda_cap_ids[index - 1];
+			error = sof_ipc_tx(sc, &msg, sizeof(msg), &reply, sizeof(reply));
+			if (error != 0) {
+				device_printf(sc->dev, "HDA capture free id=%u failed: %d\n",
+				    msg.id, error);
+				return;
+			}
+			sc->hda_cap_ids[index - 1] = 0;
+		}
+	}
+	if (sc->hda_cap_pipe_created) {
+		msg.hdr.cmd = SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_PIPE_FREE;
+		msg.id = sc->hda_cap_pipe_comp_id;
+		error = sof_ipc_tx(sc, &msg, sizeof(msg), &reply, sizeof(reply));
+		if (error != 0) {
+			device_printf(sc->dev, "HDA capture pipeline free failed: %d\n", error);
+			return;
+		}
+	}
+	sc->hda_cap_count = 0;
+	sc->hda_cap_pipe_created = false;
+	sc->hda_cap_pipe_comp_id = 0;
+	sc->hda_cap_host_comp_id = 0;
+	sc->hda_cap_dai_comp_id = 0;
+	sc->hda_in_pga_comp_id = 0;
+}
+
+static int
+sof_hda_capture_graph_init(struct sof_softc *sc,
+    struct sof_hda_capture_path *path)
+{
+	struct sof_parsed_widget *widget;
+	struct sof_ipc_comp_reply crep;
+	struct sof_ipc_reply reply;
+	struct sof_ipc_pipe_new pipe;
+	struct sof_ipc_pipe_ready ready;
+	struct sof_ipc_pipe_comp_connect conn;
+	struct sof_ipc_dai_config cfg;
+	size_t index, msg_len;
+	int error;
+
+	for (index = 0; index < path->count; index++)
+		path->widgets[index]->comp_id = 200 + index;
+	path->scheduler->comp_id = 250;
+	memset(&pipe, 0, sizeof(pipe));
+	pipe.hdr.size = sizeof(pipe);
+	pipe.hdr.cmd = SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_PIPE_NEW;
+	pipe.comp_id = path->scheduler->comp_id;
+	pipe.pipeline_id = path->scheduler->pipe_id;
+	pipe.sched_id = path->widgets[0]->comp_id;
+	pipe.core = path->scheduler->core;
+	pipe.period = path->scheduler->sched_period;
+	pipe.priority = path->scheduler->sched_priority;
+	pipe.period_mips = path->scheduler->sched_mips;
+	pipe.frames_per_sched = path->scheduler->sched_frames;
+	pipe.xrun_limit_usecs = SOF_TPLG_XRUN_LIMIT_US;
+	pipe.time_domain = path->scheduler->sched_time_domain;
+	error = sof_ipc_tx(sc, &pipe, sizeof(pipe), &crep, sizeof(crep));
+	if (error != 0)
+		return (error);
+	sc->hda_cap_pipe_created = true;
+	sc->hda_cap_pipe_comp_id = pipe.comp_id;
+	sc->hda_cap_pipe_id = pipe.pipeline_id;
+	for (index = 0; index < path->count; index++) {
+		widget = path->widgets[index];
+		if (widget->tplg_id == SND_SOC_TPLG_DAPM_BUFFER) {
+			struct sof_buffer_new_msg msg;
+			memset(&msg, 0, sizeof(msg));
+			msg_len = sof_init_comp_hdr(&msg.buf.comp, &msg.ext,
+			    sizeof(msg.buf), SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_BUFFER_NEW,
+			    widget->comp_id, SOF_COMP_BUFFER, widget);
+			msg.buf.size = widget->buf_size;
+			msg.buf.caps = widget->buf_caps;
+			error = sof_ipc_tx(sc, &msg, msg_len, &crep, sizeof(crep));
+		} else if (widget->tplg_id == SND_SOC_TPLG_DAPM_DAI_IN) {
+			struct sof_dai_new_msg msg;
+			memset(&msg, 0, sizeof(msg));
+			msg_len = sof_init_comp_hdr(&msg.dai.comp, &msg.ext,
+			    sizeof(msg.dai), SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_COMP_NEW,
+			    widget->comp_id, SOF_COMP_DAI, widget);
+			msg.dai.config.hdr.size = sizeof(msg.dai.config);
+			msg.dai.config.periods_sink = widget->periods_sink;
+			msg.dai.config.periods_source = widget->periods_source;
+			msg.dai.config.frame_fmt = SOF_IPC_FRAME_S32_LE;
+			msg.dai.config.xrun_action = SOF_XRUN_STOP;
+			msg.dai.direction = SOF_IPC_STREAM_CAPTURE;
+			msg.dai.dai_index = widget->dai_index;
+			msg.dai.type = SOF_DAI_INTEL_HDA;
+			error = sof_ipc_tx(sc, &msg, msg_len, &crep, sizeof(crep));
+		} else if (widget->tplg_id == SND_SOC_TPLG_DAPM_AIF_OUT) {
+			struct sof_host_new_msg msg;
+			memset(&msg, 0, sizeof(msg));
+			msg_len = sof_init_comp_hdr(&msg.host.comp, &msg.ext,
+			    sizeof(msg.host), SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_COMP_NEW,
+			    widget->comp_id, SOF_COMP_HOST, widget);
+			msg.host.config.hdr.size = sizeof(msg.host.config);
+			msg.host.config.periods_sink = widget->periods_sink;
+			msg.host.config.periods_source = widget->periods_source;
+			msg.host.config.frame_fmt = SOF_IPC_FRAME_S32_LE;
+			msg.host.config.xrun_action = SOF_XRUN_STOP;
+			msg.host.direction = SOF_IPC_STREAM_CAPTURE;
+			error = sof_ipc_tx(sc, &msg, msg_len, &crep, sizeof(crep));
+		} else if (widget->tplg_id == SND_SOC_TPLG_DAPM_PGA) {
+			struct sof_volume_new_msg msg;
+			memset(&msg, 0, sizeof(msg));
+			msg_len = sof_init_comp_hdr(&msg.vol.comp, &msg.ext,
+			    sizeof(msg.vol), SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_COMP_NEW,
+			    widget->comp_id, SOF_COMP_VOLUME, widget);
+			msg.vol.config.hdr.size = sizeof(msg.vol.config);
+			msg.vol.config.periods_sink = widget->periods_sink;
+			msg.vol.config.periods_source = widget->periods_source;
+			msg.vol.config.frame_fmt = SOF_IPC_FRAME_S32_LE;
+			msg.vol.config.xrun_action = SOF_XRUN_STOP;
+			msg.vol.channels = 2;
+			msg.vol.max_value = sc->dmic_gain_max;
+			error = sof_ipc_tx(sc, &msg, msg_len, &crep, sizeof(crep));
+		} else {
+			struct sof_effect_new_msg msg;
+			msg_len = sof_init_effect_msg(&msg, widget, SOF_IPC_FRAME_S32_LE);
+			error = msg_len == 0 ? EINVAL :
+			    sof_ipc_tx(sc, &msg, msg_len, &crep, sizeof(crep));
+		}
+		if (error != 0) {
+			device_printf(sc->dev, "HDA capture widget '%s' failed: %d\n",
+			    widget->name, error);
+			goto fail;
+		}
+		sc->hda_cap_ids[sc->hda_cap_count] = widget->comp_id;
+		sc->hda_cap_is_buffer[sc->hda_cap_count++] =
+		    widget->tplg_id == SND_SOC_TPLG_DAPM_BUFFER;
+		if (widget->tplg_id == SND_SOC_TPLG_DAPM_PGA)
+			sc->hda_in_pga_comp_id = widget->comp_id;
+		SOF_DBG(sc, "HDA capture widget '%s' created comp=%u\n",
+		    widget->name, widget->comp_id);
+	}
+	memset(&conn, 0, sizeof(conn));
+	conn.hdr.size = sizeof(conn);
+	conn.hdr.cmd = SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_COMP_CONNECT;
+	for (index = 0; index + 1 < path->count; index++) {
+		conn.source_id = path->widgets[index]->comp_id;
+		conn.sink_id = path->widgets[index + 1]->comp_id;
+		error = sof_ipc_tx(sc, &conn, sizeof(conn), &reply, sizeof(reply));
+		if (error != 0)
+			goto fail;
+	}
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.hdr.size = sizeof(cfg);
+	cfg.hdr.cmd = SOF_IPC_GLB_DAI_MSG | SOF_IPC_DAI_CONFIG;
+	cfg.type = SOF_DAI_INTEL_HDA;
+	cfg.dai_index = path->widgets[0]->dai_index;
+	cfg.flags = SOF_DAI_CONFIG_FLAGS_HW_PARAMS;
+	cfg.hda.link_dma_ch = 2;
+	cfg.hda.rate = 48000;
+	cfg.hda.channels = 2;
+	error = sof_ipc_tx(sc, &cfg, sizeof(cfg), &reply, sizeof(reply));
+	if (error != 0)
+		goto fail;
+	sc->hda_cap_dai_configured = true;
+	memset(&ready, 0, sizeof(ready));
+	ready.hdr.size = sizeof(ready);
+	ready.hdr.cmd = SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_PIPE_COMPLETE;
+	ready.comp_id = path->scheduler->comp_id;
+	error = sof_ipc_tx(sc, &ready, sizeof(ready), &reply, sizeof(reply));
+	if (error != 0)
+		goto fail;
+	sc->hda_cap_dai_comp_id = path->widgets[0]->comp_id;
+	sc->hda_cap_host_comp_id = path->widgets[path->count - 1]->comp_id;
+	SOF_DBG(sc, "HDA capture PIPE_COMPLETE pipeline=%u reply_err=%d\n",
+	    sc->hda_cap_pipe_id, reply.error);
+	return (0);
+fail:
+	sof_hda_capture_graph_free(sc);
+	return (error);
+}
+
 int
 sof_tplg_init(struct sof_softc *sc)
 {
@@ -1035,6 +1402,12 @@ sof_tplg_init(struct sof_softc *sc)
 	int err = 0;
 
 	sc->dmic_pga_comp_id = 0;
+	sc->hda_cap_count = 0;
+	sc->hda_cap_pipe_created = false;
+	sc->hda_cap_dai_configured = false;
+	sc->hda_cap_host_comp_id = 0;
+	sc->hda_cap_dai_comp_id = 0;
+	sc->hda_in_pga_comp_id = 0;
 	sc->dmic_gain_step_db = 0;
 	sc->dmic_gain_max = SOF_TPLG_PGA_MAX_VOL;
 	widgets = malloc(sizeof(*widgets) * SOF_MAX_WIDGETS, M_DEVBUF,
@@ -1135,6 +1508,27 @@ sof_tplg_init(struct sof_softc *sc)
 			}
 		}
 		off = payload_end;
+	}
+
+	if (sof_debug >= 1) {
+		struct sof_effect_new_msg msg;
+		struct sof_hda_capture_path hda_path;
+		int path_error;
+		for (i = 0; i < nwidgets; i++) {
+			if (widgets[i].tplg_id == SND_SOC_TPLG_DAPM_EFFECT &&
+			    widgets[i].effect_type == SOF_PROCESS_EQIIR &&
+			    widgets[i].effect_payload_size != 0) {
+				msg_len = sof_init_effect_msg(&msg, &widgets[i],
+				    SOF_IPC_FRAME_S32_LE);
+				SOF_DBG(sc, "EQIIR '%s' IPC3 message size=%zu\n",
+				    widgets[i].name, msg_len);
+			}
+		}
+		path_error = sof_find_hda_capture_path(base, total_len, widgets,
+		    nwidgets, &hda_path);
+		if (path_error == 0)
+			SOF_DBG(sc, "HDA capture path pipeline=%u widgets=%zu\n",
+			    hda_path.scheduler->pipe_id, hda_path.count);
 	}
 
 	if (dmic_dai == NULL) {
@@ -1475,6 +1869,33 @@ sof_tplg_init(struct sof_softc *sc)
 	if (err != 0) {
 		device_printf(sc->dev, "playback topology setup failed: %d\n", err);
 		err = 0;
+	}
+	if (sc->rec_hda_buf != NULL) {
+		struct sof_hda_capture_path path;
+		int hda_error;
+
+		hda_error = sof_find_hda_capture_path(base, total_len, widgets,
+		    nwidgets, &path);
+		if (hda_error == 0)
+			hda_error = sof_hda_capture_graph_init(sc, &path);
+		if (hda_error == 0)
+			hda_error = sof_dsp_hda_capture_start(sc);
+		if (hda_error == 0) {
+			unsigned left, right;
+
+			mtx_lock(&sc->mtx);
+			left = sc->saved_mic_left;
+			right = sc->saved_mic_right;
+			mtx_unlock(&sc->mtx);
+			hda_error = sof_ipc_set_dmic_gain(sc, left, right);
+		}
+		if (hda_error != 0 && sc->hda_cap_pipe_created) {
+			sof_dsp_hda_capture_stop(sc);
+			sof_hda_capture_graph_free(sc);
+		}
+		if (hda_error != 0 && hda_error != ENOENT)
+			device_printf(sc->dev, "optional HDA capture graph failed: %d\n",
+			    hda_error);
 	}
 
 out:

@@ -93,6 +93,7 @@ extern int sof_debug;
 
 /* HDA Stream Descriptors (BAR0) */
 #define SOF_HDA_SD0_BASE		0x80
+#define SOF_HDA_SD1_BASE		0xa0
 #define SOF_HDA_SD7_BASE		0x160
 #define SOF_HDA_SD_CTL			0x00
 #define SOF_HDA_SD_STS			0x03
@@ -142,6 +143,7 @@ extern int sof_debug;
 #define SOF_DMA_BDL_SIZE		PAGE_SIZE
 #define SOF_DMA_AUDIO_SIZE		(192U * 1024U)
 #define SOF_HDA_BDL_PERIODS		(SOF_DMA_AUDIO_SIZE / PAGE_SIZE)
+#define SOF_HDA_CAPTURE_MAX_WIDGETS	16U
 
 
 struct sof_bdl_entry {
@@ -274,6 +276,32 @@ struct sof_softc {
 	bus_size_t		dma_out_bdl_off;
 	bus_size_t		dma_audio_off;
 	bus_size_t		dma_pos_off;
+	bus_dma_tag_t		hda_cap_dma_tag;
+	bus_dmamap_t		hda_cap_dma_map;
+	void			*hda_cap_dma_kva;
+	bus_addr_t		hda_cap_dma_paddr;
+	bool			hda_cap_dma_loaded;
+	uint8_t			*rec_hda_buf;
+	bus_addr_t		rec_hda_phys;
+	struct sof_bdl_entry	*rec_hda_bdl;
+	uint32_t		hda_cap_ids[SOF_HDA_CAPTURE_MAX_WIDGETS];
+	bool			hda_cap_is_buffer[SOF_HDA_CAPTURE_MAX_WIDGETS];
+	uint32_t		hda_cap_count;
+	uint32_t		hda_cap_pipe_comp_id;
+	uint32_t		hda_cap_pipe_id;
+	uint32_t		hda_cap_host_comp_id;
+	uint32_t		hda_cap_dai_comp_id;
+	uint32_t		hda_in_pga_comp_id;
+	bool			hda_cap_pipe_created;
+	bool			hda_cap_dai_configured;
+	bool			hda_cap_host_claimed;
+	bool			hda_cap_pp_was_set;
+	bool			hda_cap_link_pp_was_set;
+	bool			hda_cap_pcm_prepared;
+	bool			hda_cap_streaming;
+	bool			hda_cap_ready;
+	bus_size_t		hda_cap_link_off;
+	uint32_t		hda_cap_posn_off;
 	bus_dma_tag_t		play_dma_tag;
 	bus_dmamap_t		play_dma_map;
 	void			*play_dma_kva;
@@ -360,6 +388,10 @@ int	sof_ipc_tx(struct sof_softc *sc, const void *msg, size_t msg_len,
 int	sof_ipc_set_dmic_gain(struct sof_softc *sc, unsigned left,
 	    unsigned right);
 int	sof_tplg_init(struct sof_softc *sc);
+void	sof_hda_capture_graph_free(struct sof_softc *sc);
+int	sof_dsp_hda_capture_start(struct sof_softc *sc);
+void	sof_dsp_hda_capture_stop(struct sof_softc *sc);
+void	sof_dsp_hda_capture_diagnostic(struct sof_softc *sc);
 uint32_t sof_dsp_capture_rawpos(struct sof_softc *sc);
 void	*sof_dsp_playback_buffer(struct sof_softc *sc);
 int	sof_dsp_playback_start(struct sof_softc *sc);

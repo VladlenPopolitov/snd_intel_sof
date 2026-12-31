@@ -37,6 +37,9 @@
 #define SOF_ROM_STATUS_FW_ENTERED	5U
 #define SOF_ROM_LOADER_TAG		4U
 #define SOF_CAPTURE_STREAM_TAG		1U
+#define SOF_HDA_CAPTURE_HOST_TAG	2U
+#define SOF_HDA_CAPTURE_STREAM_TAG	3U
+#define SOF_HDA_CAPTURE_LINK_INDEX	2U
 #define SOF_PLAYBACK_STREAM_TAG		2U
 #define SOF_PLAYBACK_HOST_STREAM_TAG	1U
 #define SOF_PLAYBACK_RING_SIZE		SOF_DMA_AUDIO_SIZE
@@ -431,6 +434,74 @@ sof_dma_free(struct sof_softc *sc)
 		bus_dma_tag_destroy(sc->dma_tag);
 		sc->dma_tag = NULL;
 	}
+}
+
+static void
+sof_hda_capture_dma_free(struct sof_softc *sc)
+{
+	if (sc->hda_cap_dma_tag == NULL)
+		return;
+	if (sc->hda_cap_dma_loaded)
+		bus_dmamap_unload(sc->hda_cap_dma_tag, sc->hda_cap_dma_map);
+	if (sc->hda_cap_dma_kva != NULL)
+		bus_dmamem_free(sc->hda_cap_dma_tag, sc->hda_cap_dma_kva,
+		    sc->hda_cap_dma_map);
+	bus_dma_tag_destroy(sc->hda_cap_dma_tag);
+	sc->hda_cap_dma_tag = NULL;
+	sc->hda_cap_dma_kva = NULL;
+	sc->hda_cap_dma_paddr = 0;
+	sc->hda_cap_dma_loaded = false;
+	sc->rec_hda_buf = NULL;
+	sc->rec_hda_phys = 0;
+	sc->rec_hda_bdl = NULL;
+}
+
+static int
+sof_hda_capture_dma_alloc(struct sof_softc *sc)
+{
+	size_t total_size;
+	unsigned int index;
+	int err;
+
+	total_size = SOF_DMA_BDL_SIZE + SOF_DMA_AUDIO_SIZE;
+	err = bus_dma_tag_create(bus_get_dma_tag(sc->dev), PAGE_SIZE, 0,
+	    BUS_SPACE_MAXADDR_32BIT, BUS_SPACE_MAXADDR, NULL, NULL,
+	    total_size, 1, total_size, 0, NULL, NULL, &sc->hda_cap_dma_tag);
+	if (err != 0)
+		return (err);
+	err = bus_dmamem_alloc(sc->hda_cap_dma_tag, &sc->hda_cap_dma_kva,
+	    BUS_DMA_WAITOK | BUS_DMA_ZERO | BUS_DMA_COHERENT,
+	    &sc->hda_cap_dma_map);
+	if (err != 0)
+		goto fail;
+	err = bus_dmamap_load(sc->hda_cap_dma_tag, sc->hda_cap_dma_map,
+	    sc->hda_cap_dma_kva, total_size, sof_dmamap_cb,
+	    &sc->hda_cap_dma_paddr, BUS_DMA_NOWAIT);
+	if (err != 0)
+		goto fail;
+	sc->hda_cap_dma_loaded = true;
+	if (sc->hda_cap_dma_paddr == 0) {
+		err = ENOMEM;
+		goto fail;
+	}
+	sc->rec_hda_buf = (uint8_t *)sc->hda_cap_dma_kva + SOF_DMA_BDL_SIZE;
+	sc->rec_hda_phys = sc->hda_cap_dma_paddr + SOF_DMA_BDL_SIZE;
+	sc->rec_hda_bdl = (struct sof_bdl_entry *)
+	    ((uint8_t *)sc->hda_cap_dma_kva + 1024);
+	for (index = 0; index < SOF_HDA_BDL_PERIODS; index++) {
+		sc->rec_hda_bdl[index].addr = htole64(sc->rec_hda_phys +
+		    index * PAGE_SIZE);
+		sc->rec_hda_bdl[index].len = htole32(PAGE_SIZE);
+		sc->rec_hda_bdl[index].ioc = htole32(1);
+	}
+	bus_dmamap_sync(sc->hda_cap_dma_tag, sc->hda_cap_dma_map,
+	    BUS_DMASYNC_PREREAD | BUS_DMASYNC_PREWRITE);
+	SOF_DBG(sc, "HDA capture DMA allocated: ring=%u bytes BDL=%u entries\n",
+	    SOF_DMA_AUDIO_SIZE, SOF_HDA_BDL_PERIODS);
+	return (0);
+fail:
+	sof_hda_capture_dma_free(sc);
+	return (err);
 }
 
 static void
@@ -839,6 +910,232 @@ sof_build_compressed_page_table(uint8_t *pt_kva, bus_addr_t audio_paddr,
 		dst[3] = (uint8_t)((pfn1 >> 4) & 0xffU);
 		dst[4] = (uint8_t)((pfn1 >> 12) & 0xffU);
 		dst += 5;
+	}
+}
+
+void
+sof_dsp_hda_capture_stop(struct sof_softc *sc)
+{
+	struct sof_ipc_stream msg;
+	struct sof_ipc_reply reply;
+	uint32_t ctl;
+	int error;
+
+	sc->hda_cap_ready = false;
+	if (sc->hda_cap_link_off != 0) {
+		ctl = sof_hda_read4(sc, sc->hda_cap_link_off);
+		sof_hda_write4(sc, sc->hda_cap_link_off,
+		    ctl & ~(SOF_HDA_SD_CTL_RUN | SOF_HDA_SD_CTL_RST));
+	}
+	if (sc->hda_cap_host_claimed)
+		sof_stop_stream(sc, SOF_HDA_SD1_BASE);
+	memset(&msg, 0, sizeof(msg));
+	msg.hdr.size = sizeof(msg);
+	msg.comp_id = sc->hda_cap_host_comp_id;
+	if (sc->hda_cap_streaming) {
+		msg.hdr.cmd = SOF_IPC_GLB_STREAM_MSG | SOF_IPC_STREAM_TRIG_STOP;
+		error = sof_ipc_tx(sc, &msg, sizeof(msg), &reply, sizeof(reply));
+		if (error != 0)
+			device_printf(sc->dev, "HDA capture TRIG_STOP failed: %d\n", error);
+		sc->hda_cap_streaming = false;
+	}
+	if (sc->hda_cap_pcm_prepared) {
+		msg.hdr.cmd = SOF_IPC_GLB_STREAM_MSG | SOF_IPC_STREAM_PCM_FREE;
+		error = sof_ipc_tx(sc, &msg, sizeof(msg), &reply, sizeof(reply));
+		if (error != 0)
+			device_printf(sc->dev, "HDA capture PCM_FREE failed: %d\n", error);
+		sc->hda_cap_pcm_prepared = false;
+	}
+	if (sc->hda_cap_host_claimed) {
+		ctl = sof_hda_read4(sc, SOF_HDA_PPCTL);
+		if (!sc->hda_cap_pp_was_set)
+			ctl &= ~(1U << 1);
+		if (!sc->hda_cap_link_pp_was_set)
+			ctl &= ~(1U << SOF_HDA_CAPTURE_LINK_INDEX);
+		sof_hda_write4(sc, SOF_HDA_PPCTL, ctl);
+	}
+	sc->hda_cap_host_claimed = false;
+	sc->hda_cap_link_off = 0;
+}
+
+int
+sof_dsp_hda_capture_start(struct sof_softc *sc)
+{
+	struct sof_ipc_pcm_params pcm;
+	struct sof_ipc_pcm_params_reply pcm_reply;
+	struct sof_ipc_stream trig;
+	struct sof_ipc_reply reply;
+	bus_size_t pp, link, bar_size;
+	uint64_t bdl_paddr;
+	uint32_t gcap, streams, inputs, ctl, ppctl, first, second;
+	const char *stage;
+	unsigned int index;
+	int error;
+
+	if (sc->rec_hda_buf == NULL || sc->hda_cap_host_comp_id == 0)
+		return (ENOENT);
+	bar_size = rman_get_size(sc->hda_res);
+	pp = SOF_HDA_PPCTL - 4;
+	gcap = sof_hda_read4(sc, SOF_HDA_GCAP);
+	inputs = (gcap >> 8) & 0x0f;
+	streams = inputs + ((gcap >> 12) & 0x0f);
+	link = pp + 0x10 + 0x10 * streams + 0x10 * SOF_HDA_CAPTURE_LINK_INDEX;
+	if (gcap == UINT32_MAX || inputs <= SOF_HDA_CAPTURE_LINK_INDEX ||
+	    link + 0x10 > bar_size ||
+	    ((sof_hda_read4(sc, pp) >> 16) & 0x0fff) != 3)
+		return (ENXIO);
+	ctl = sof_hda_read4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL);
+	if (ctl == UINT32_MAX || (ctl & SOF_HDA_SD_CTL_RUN) != 0 ||
+	    (sof_hda_read4(sc, link) & SOF_HDA_SD_CTL_RUN) != 0)
+		return (EBUSY);
+	ppctl = sof_hda_read4(sc, SOF_HDA_PPCTL);
+	sc->hda_cap_pp_was_set = (ppctl & (1U << 1)) != 0;
+	sc->hda_cap_link_pp_was_set =
+	    (ppctl & (1U << SOF_HDA_CAPTURE_LINK_INDEX)) != 0;
+	sc->hda_cap_host_claimed = true;
+	sc->hda_cap_link_off = link;
+	sof_hda_write4(sc, SOF_HDA_PPCTL, ppctl | SOF_HDA_PPCTL_GPROCEN |
+	    (1U << 1) | (1U << SOF_HDA_CAPTURE_LINK_INDEX));
+	stage = "SD1 reset assert";
+	sof_hda_write4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL, SOF_HDA_SD_CTL_RST);
+	error = sof_wait_bits(sc->hda_res, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL,
+	    SOF_HDA_SD_CTL_RST, SOF_HDA_SD_CTL_RST, SOF_TIMEOUT_SHORT_US);
+	if (error != 0)
+		goto fail;
+	sof_hda_write4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL, 0);
+	stage = "SD1 reset release";
+	error = sof_wait_bits(sc->hda_res, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL,
+	    SOF_HDA_SD_CTL_RST, 0, SOF_TIMEOUT_SHORT_US);
+	if (error != 0)
+		goto fail;
+	bus_write_1(sc->hda_res, SOF_HDA_SD1_BASE + SOF_HDA_SD_STS,
+	    SOF_HDA_SD_STS_MASK);
+	sof_hda_write4(sc, SOF_HDA_SPIBCTL,
+	    sof_hda_read4(sc, SOF_HDA_SPIBCTL) & ~(1U << 1));
+	ctl = sof_hda_read4(sc, link);
+	stage = "PPLC reset assert";
+	sof_hda_write4(sc, link, ctl | SOF_HDA_SD_CTL_RST);
+	error = sof_wait_bits(sc->hda_res, link, SOF_HDA_SD_CTL_RST,
+	    SOF_HDA_SD_CTL_RST, SOF_TIMEOUT_SHORT_US);
+	if (error != 0)
+		goto fail;
+	sof_hda_write4(sc, link, ctl & ~(SOF_HDA_SD_CTL_RST | SOF_HDA_SD_CTL_RUN));
+	stage = "PPLC reset release";
+	error = sof_wait_bits(sc->hda_res, link, SOF_HDA_SD_CTL_RST, 0,
+	    SOF_TIMEOUT_SHORT_US);
+	if (error != 0)
+		goto fail;
+	sof_hda_write4(sc, link, SOF_HDA_CAPTURE_STREAM_TAG << SOF_HDA_SD_TAG_SHIFT);
+	bus_write_2(sc->hda_res, link + 4, SOF_HDA_FMT_BITS_24 | SOF_HDA_FMT_CHAN(2));
+	memset(sc->hda_cap_dma_kva, 0, 1024);
+	sof_build_compressed_page_table(sc->hda_cap_dma_kva, sc->rec_hda_phys,
+	    SOF_HDA_BDL_PERIODS);
+	bdl_paddr = sc->hda_cap_dma_paddr + 1024;
+	sof_hda_write4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL,
+	    SOF_HDA_CAPTURE_HOST_TAG << SOF_HDA_SD_TAG_SHIFT);
+	sof_hda_write4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_CBL, SOF_DMA_AUDIO_SIZE);
+	bus_write_2(sc->hda_res, SOF_HDA_SD1_BASE + SOF_HDA_SD_LVI,
+	    SOF_HDA_BDL_PERIODS - 1);
+	bus_write_2(sc->hda_res, SOF_HDA_SD1_BASE + SOF_HDA_SD_FMT,
+	    SOF_HDA_FMT_BITS_32 | SOF_HDA_FMT_CHAN(2));
+	sof_hda_write4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_BDLPL, (uint32_t)bdl_paddr);
+	sof_hda_write4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_BDLPU, (uint32_t)(bdl_paddr >> 32));
+	bus_dmamap_sync(sc->hda_cap_dma_tag, sc->hda_cap_dma_map,
+	    BUS_DMASYNC_PREREAD | BUS_DMASYNC_PREWRITE);
+	memset(&pcm, 0, sizeof(pcm));
+	memset(&pcm_reply, 0, sizeof(pcm_reply));
+	pcm.hdr.size = sizeof(pcm);
+	pcm.hdr.cmd = SOF_IPC_GLB_STREAM_MSG | SOF_IPC_STREAM_PCM_PARAMS;
+	pcm.comp_id = sc->hda_cap_host_comp_id;
+	pcm.flags = SOF_PCM_FLAG_XRUN_STOP;
+	pcm.params.hdr.size = sizeof(pcm.params);
+	pcm.params.buffer.hdr.size = sizeof(pcm.params.buffer);
+	pcm.params.buffer.phy_addr = (uint32_t)sc->hda_cap_dma_paddr;
+	pcm.params.buffer.pages = SOF_HDA_BDL_PERIODS;
+	pcm.params.buffer.size = SOF_DMA_AUDIO_SIZE;
+	pcm.params.direction = SOF_IPC_STREAM_CAPTURE;
+	pcm.params.frame_fmt = SOF_IPC_FRAME_S32_LE;
+	pcm.params.buffer_fmt = SOF_IPC_BUFFER_INTERLEAVED;
+	pcm.params.rate = SOF_DEFAULT_SAMPLE_RATE;
+	pcm.params.stream_tag = SOF_HDA_CAPTURE_HOST_TAG;
+	pcm.params.channels = 2;
+	pcm.params.sample_valid_bytes = 4;
+	pcm.params.sample_container_bytes = 4;
+	pcm.params.host_period_bytes = PAGE_SIZE;
+	for (index = 0; index < 2; index++)
+		pcm.params.chmap[index] = index;
+	stage = "PCM_PARAMS";
+	error = sof_ipc_tx(sc, &pcm, sizeof(pcm), &pcm_reply, sizeof(pcm_reply));
+	if (error != 0)
+		goto fail;
+	sc->hda_cap_pcm_prepared = true;
+	sc->hda_cap_posn_off = pcm_reply.posn_offset;
+	SOF_DBG(sc, "HDA capture PCM_PARAMS host=%u tag=%u reply_err=%d\n",
+	    pcm.comp_id, pcm.params.stream_tag, pcm_reply.rhdr.error);
+	sof_hda_write4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL,
+	    (SOF_HDA_CAPTURE_HOST_TAG << SOF_HDA_SD_TAG_SHIFT) | SOF_HDA_SD_CTL_RUN);
+	stage = "SD1 RUN";
+	error = sof_wait_bits(sc->hda_res, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL,
+	    SOF_HDA_SD_CTL_RUN, SOF_HDA_SD_CTL_RUN, SOF_TIMEOUT_SHORT_US);
+	if (error != 0)
+		goto fail;
+	memset(&trig, 0, sizeof(trig));
+	trig.hdr.size = sizeof(trig);
+	trig.hdr.cmd = SOF_IPC_GLB_STREAM_MSG | SOF_IPC_STREAM_TRIG_START;
+	trig.comp_id = sc->hda_cap_host_comp_id;
+	stage = "TRIG_START";
+	error = sof_ipc_tx(sc, &trig, sizeof(trig), &reply, sizeof(reply));
+	if (error != 0)
+		goto fail;
+	sc->hda_cap_streaming = true;
+	SOF_DBG(sc, "HDA capture TRIG_START host=%u reply_err=%d\n",
+	    trig.comp_id, reply.error);
+	sof_hda_write4(sc, link,
+	    (SOF_HDA_CAPTURE_STREAM_TAG << SOF_HDA_SD_TAG_SHIFT) | SOF_HDA_SD_CTL_RUN);
+	stage = "PPLC RUN";
+	error = sof_wait_bits(sc->hda_res, link, SOF_HDA_SD_CTL_RUN,
+	    SOF_HDA_SD_CTL_RUN, SOF_TIMEOUT_SHORT_US);
+	if (error != 0)
+		goto fail;
+	first = sof_hda_read4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_LPIB);
+	DELAY(10000);
+	second = sof_hda_read4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_LPIB);
+	SOF_INFO(sc, "HDA capture SD1 LPIB=%u->%u PPLC=0x%zx CTL=0x%08x\n",
+	    first, second, link, sof_hda_read4(sc, link));
+	sc->hda_cap_ready = true;
+	return (0);
+fail:
+	device_printf(sc->dev,
+	    "HDA capture %s failed: %d SD1_CTL=0x%08x PPLC=0x%zx CTL=0x%08x PPCTL=0x%08x\n",
+	    stage, error, sof_hda_read4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL),
+	    link, sof_hda_read4(sc, link), sof_hda_read4(sc, SOF_HDA_PPCTL));
+	sof_dsp_hda_capture_stop(sc);
+	return (error);
+}
+
+void
+sof_dsp_hda_capture_diagnostic(struct sof_softc *sc)
+{
+	uint32_t first, second, link_first, link_second;
+	unsigned int attempt;
+
+	if (!sc->hda_cap_ready)
+		return;
+	first = sof_hda_read4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_LPIB);
+	link_first = sof_hda_read4(sc, sc->hda_cap_link_off + 8);
+	second = first;
+	for (attempt = 0; attempt < 10 && second == first; attempt++) {
+		DELAY(10000);
+		second = sof_hda_read4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_LPIB);
+	}
+	link_second = sof_hda_read4(sc, sc->hda_cap_link_off + 8);
+	SOF_INFO(sc, "HDA capture after codec: SD1 LPIB=%u->%u CTL=0x%08x PPLC LLP=%u->%u CTL=0x%08x\n",
+	    first, second, sof_hda_read4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL),
+	    link_first, link_second, sof_hda_read4(sc, sc->hda_cap_link_off));
+	if (first == UINT32_MAX || second == UINT32_MAX || second == first) {
+		device_printf(sc->dev, "HDA capture SD1 did not advance; disabling optional pipeline\n");
+		sof_dsp_hda_capture_stop(sc);
+		sof_hda_capture_graph_free(sc);
 	}
 }
 
@@ -1769,6 +2066,10 @@ sof_dsp_init(struct sof_softc *sc, const char *fw_override,
 		device_printf(sc->dev, "DMA allocation failed: %d\n", err);
 		goto fail;
 	}
+	err = sof_hda_capture_dma_alloc(sc);
+	if (err != 0)
+		device_printf(sc->dev, "optional HDA capture DMA allocation failed: %d\n",
+		    err);
 
 	err = sof_boot_cavs_dsp(sc, cpd_off, payload_len);
 	if (err != 0)
@@ -1807,6 +2108,9 @@ sof_dsp_suspend(struct sof_softc *sc)
 
 	sof_stop_silent_playback(sc);
 	sof_stop_cyclic_capture(sc);
+	sof_dsp_hda_capture_stop(sc);
+	if (sc->dsp_ready && sc->hda_cap_pipe_created)
+		sof_hda_capture_graph_free(sc);
 	if (sc->play_dma_kva != NULL) {
 		memset(sof_dsp_playback_buffer(sc), 0, SOF_PLAYBACK_RING_SIZE);
 		bus_dmamap_sync(sc->play_dma_tag, sc->play_dma_map,
@@ -1862,6 +2166,7 @@ sof_dsp_resume(struct sof_softc *sc)
 		err = ENXIO;
 		goto fail;
 	}
+	sof_dsp_hda_capture_diagnostic(sc);
 	if (sc->restore_master_volume && !sc->codec.volume_available) {
 		err = ENXIO;
 		goto fail;
@@ -1887,6 +2192,9 @@ sof_dsp_fini(struct sof_softc *sc)
 
 	sof_stop_silent_playback(sc);
 	sof_stop_cyclic_capture(sc);
+	sof_dsp_hda_capture_stop(sc);
+	if (sc->dsp_ready && sc->hda_cap_pipe_created)
+		sof_hda_capture_graph_free(sc);
 
 	if (sc->dsp_res != NULL && sc->dsp_ready) {
 		v = sof_dsp_read4(sc, SOF_DSP_ADSPCS);
@@ -1898,6 +2206,7 @@ sof_dsp_fini(struct sof_softc *sc)
 	}
 
 	sof_playback_dma_free(sc);
+	sof_hda_capture_dma_free(sc);
 	sof_dma_free(sc);
 
 	sof_release_blob(&sc->tplg_blob);

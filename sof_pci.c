@@ -332,6 +332,7 @@ sof_attach(device_t dev)
 		device_printf(dev, "HDA codec CORB/RIRB init failed: %d\n", err);
 	else
 		(void)sof_hda_codec_probe(sc);
+	sof_dsp_hda_capture_diagnostic(sc);
 
 	err = sof_pcm_attach(sc);
 	if (err != 0) {
