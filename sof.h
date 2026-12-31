@@ -17,6 +17,7 @@
 #include <sys/mutex.h>
 #include <sys/rman.h>
 #include <sys/firmware.h>
+#include <sys/sysctl.h>
 #include <sys/taskqueue.h>
 #include <dev/sound/pcm/sound.h>
 
@@ -193,6 +194,18 @@ struct sof_hda_codec {
 	bool		hp_stereo;
 	bool		hp_presence;
 	bool		hp_unsol;
+	bool		mic_available;
+	bool		headset_mic_plugged;
+	bool		mic_jack_known;
+	bool		mic_auto_detected;
+	uint8_t		mic_codec;
+	uint8_t		mic_pin;
+	uint8_t		mic_mixer;
+	uint8_t		mic_adc;
+	uint8_t		mic_adc_max_step;
+	uint32_t	mic_codec_id;
+	uint32_t	mic_coefficient;
+	int		headset_mic_mode;
 	bool		jack_pending;
 	bool		jack_known;
 	uint8_t		hp_volume_steps;
@@ -233,6 +246,8 @@ struct sof_softc {
 	uint8_t			saved_vol_right;
 	uint8_t			saved_mic_left;
 	uint8_t			saved_mic_right;
+	int			saved_headset_mic_mode;
+	struct sysctl_ctx_list headset_sysctl_ctx;
 	const struct sof_chip_info *chip;
 
 	/* MMIO Resources */
@@ -364,6 +379,9 @@ void	sof_hda_codec_fini(struct sof_softc *sc);
 int	sof_hda_codec_verb(struct sof_softc *sc, uint8_t codec_addr,
 	    uint8_t nid, uint16_t verb, uint8_t payload, uint32_t *response);
 int	sof_hda_codec_probe(struct sof_softc *sc);
+int	sof_hda_codec_set_headset_mode(struct sof_softc *sc, int mode);
+void	sof_hda_codec_set_mic_gain(struct sof_softc *sc, unsigned left,
+	    unsigned right);
 int	sof_hda_codec_set_volume(struct sof_softc *sc, unsigned left,
 	    unsigned right, unsigned *actual_left, unsigned *actual_right);
 int	sof_hda_codec_get_volume(struct sof_softc *sc, unsigned *left,

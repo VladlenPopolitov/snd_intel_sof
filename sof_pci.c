@@ -18,6 +18,24 @@ SYSCTL_STRING(_hw_snd_intel_sof, OID_AUTO, version, CTLFLAG_RD,
 static int sof_enable = 0;
 TUNABLE_INT("hw.snd_intel_sof.enable", &sof_enable);
 
+static int sof_headset_mic_default = -1;
+TUNABLE_INT("hw.snd_intel_sof.headset_mic", &sof_headset_mic_default);
+
+static int
+sof_headset_mic_sysctl(SYSCTL_HANDLER_ARGS)
+{
+	struct sof_softc *sc = arg1;
+	int mode, err;
+
+	mtx_lock(&sc->mtx);
+	mode = sc->saved_headset_mic_mode;
+	mtx_unlock(&sc->mtx);
+	err = sysctl_handle_int(oidp, &mode, 0, req);
+	if (err != 0 || req->newptr == NULL)
+		return (err);
+	return (sof_hda_codec_set_headset_mode(sc, mode));
+}
+
 static char sof_fw_override[128];
 TUNABLE_STR("hw.snd_intel_sof.fw", sof_fw_override, sizeof(sof_fw_override));
 
@@ -258,6 +276,8 @@ sof_attach(device_t dev)
 	sc->saved_vol_right = 75;
 	sc->saved_mic_left = 75;
 	sc->saved_mic_right = 75;
+	sc->saved_headset_mic_mode = sof_headset_mic_default >= -1 &&
+	    sof_headset_mic_default <= 1 ? sof_headset_mic_default : -1;
 
 	if (pci_get_powerstate(dev) != PCI_POWERSTATE_D0)
 		pci_set_powerstate(dev, PCI_POWERSTATE_D0);
@@ -320,6 +340,19 @@ sof_attach(device_t dev)
 		sof_dsp_fini(sc);
 		goto fail;
 	}
+	sysctl_ctx_init(&sc->headset_sysctl_ctx);
+	if (SYSCTL_ADD_PROC(&sc->headset_sysctl_ctx,
+	    SYSCTL_STATIC_CHILDREN(_hw_snd_intel_sof), OID_AUTO, "headset_mic",
+	    CTLTYPE_INT | CTLFLAG_RWTUN | CTLFLAG_MPSAFE, sc, 0,
+	    sof_headset_mic_sysctl, "I", "Headset microphone mode (-1 auto, 0 DMIC, 1 headset)") == NULL) {
+		device_printf(dev, "headset microphone sysctl unavailable\n");
+		(void)sysctl_ctx_free(&sc->headset_sysctl_ctx);
+		(void)sof_pcm_detach(sc);
+		sof_hda_codec_fini(sc);
+		sof_dsp_fini(sc);
+		err = ENOMEM;
+		goto fail;
+	}
 
 	device_printf(dev, "SOF IPC3 v" SND_INTEL_SOF_VERSION
 	    " attached (DMIC capture + playback ready)\n");
@@ -342,6 +375,9 @@ sof_detach(device_t dev)
 	sc = device_get_softc(dev);
 
 	err = sof_pcm_detach(sc);
+	if (err != 0)
+		return (err);
+	err = sysctl_ctx_free(&sc->headset_sysctl_ctx);
 	if (err != 0)
 		return (err);
 

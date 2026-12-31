@@ -23,6 +23,7 @@
 #define SND_SOC_TPLG_DAPM_DAI_LINK_OUT	13
 #define SND_SOC_TPLG_DAPM_BUFFER	16
 #define SND_SOC_TPLG_DAPM_SCHEDULER	17
+#define SND_SOC_TPLG_DAPM_EFFECT	18
 #define SND_SOC_TPLG_DAPM_MAX_ID	32
 
 #define SND_SOC_TPLG_TUPLE_TYPE_UUID	0
@@ -168,6 +169,27 @@ struct sof_tplg_mixer_control {
 	uint32_t platform_max;
 } __packed;
 
+struct sof_tplg_bytes_control {
+	uint32_t hdr_size;
+	uint32_t type;
+	uint8_t hdr_rest[196];
+	uint32_t size;
+	uint32_t max;
+	uint32_t mask;
+	uint32_t base;
+	uint32_t num_regs;
+	uint32_t ext_ops[3];
+	uint32_t private_size;
+} __packed;
+
+struct sof_tplg_abi_header {
+	uint32_t magic;
+	uint32_t type;
+	uint32_t size;
+	uint32_t abi;
+	uint32_t reserved[4];
+} __packed;
+
 /* Helper wrappers combining vendor IPC3 structs with trailing UUID extension */
 struct sof_host_new_msg {
 	struct sof_ipc_comp_host host;
@@ -252,6 +274,32 @@ struct sof_parsed_widget {
 	uint32_t	effect_payload_size;
 	uint8_t		effect_payload[SOF_EFFECT_PAYLOAD_MAX];
 };
+
+static bool
+sof_parse_effect_control(struct sof_parsed_widget *widget, const uint8_t *data,
+    size_t length)
+{
+	const struct sof_tplg_bytes_control *control;
+	const struct sof_tplg_abi_header *abi;
+
+	if (length < sizeof(*control))
+		return (false);
+	control = (const struct sof_tplg_bytes_control *)data;
+	if (control->hdr_size != 204 || control->type != 2 ||
+	    control->size != sizeof(*control) ||
+	    control->private_size < sizeof(*abi) ||
+	    control->private_size > length - sizeof(*control))
+		return (false);
+	abi = (const struct sof_tplg_abi_header *)(data + sizeof(*control));
+	if (abi->magic != 0x00464f53U ||
+	    abi->size != control->private_size - sizeof(*abi) ||
+	    abi->size > sizeof(widget->effect_payload))
+		return (false);
+	memcpy(widget->effect_payload, data + sizeof(*control) + sizeof(*abi),
+	    abi->size);
+	widget->effect_payload_size = abi->size;
+	return (true);
+}
 
 static int
 sof_ipc_tx_locked(struct sof_softc *sc, const void *msg, size_t msg_len,
@@ -617,6 +665,9 @@ sof_parse_widget_tokens(struct sof_parsed_widget *w, const uint8_t *priv,
 				if (se->token == SOF_TKN_DAI_TYPE &&
 				    strncmp(se->string, "HDA", sizeof(se->string)) == 0)
 					w->dai_type = SOF_DAI_INTEL_HDA;
+				else if (se->token == SOF_TKN_PROCESS_TYPE &&
+				    strncmp(se->string, "EQIIR", sizeof(se->string)) == 0)
+					w->effect_type = SOF_PROCESS_EQIIR;
 			}
 		} else if (arr->type == SND_SOC_TPLG_TUPLE_TYPE_WORD ||
 		    arr->type == SND_SOC_TPLG_TUPLE_TYPE_SHORT ||
@@ -1025,6 +1076,17 @@ sof_tplg_init(struct sof_softc *sc)
 					sof_parse_widget_tokens(pw,
 					    base + woff + sizeof(*tw),
 					    tw->priv.size);
+					if (pw->tplg_id == SND_SOC_TPLG_DAPM_DAI_IN &&
+					    pw->dai_type == SOF_DAI_INTEL_HDA)
+						SOF_INFO(sc, "HDA capture topology DAI '%s' pipeline=%u index=%u\n",
+						    pw->name, pw->pipe_id, pw->dai_index);
+					if (pw->tplg_id == SND_SOC_TPLG_DAPM_EFFECT &&
+					    pw->effect_type == SOF_PROCESS_EQIIR &&
+					    tw->num_kcontrols > 0 &&
+					    sof_parse_effect_control(pw, base + wend,
+					    payload_end - wend))
+						SOF_DBG(sc, "EQIIR topology '%s' pipeline=%u payload=%u bytes\n",
+						    pw->name, pw->pipe_id, pw->effect_payload_size);
 					if (pw->tplg_id == SND_SOC_TPLG_DAPM_PGA &&
 					    tw->num_kcontrols > 0 &&
 					    payload_end - wend >= sizeof(struct sof_tplg_mixer_control)) {
