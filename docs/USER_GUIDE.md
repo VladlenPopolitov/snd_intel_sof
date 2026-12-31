@@ -27,6 +27,7 @@ Download an official [sof-bin release](https://github.com/thesofproject/sof-bin/
 | **Ice Lake** | `8086:34c8` | `v2.2.x/sof-v2.2/intel-signed/sof-icl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | `8086:34c8` in PCI table; untested  |
 | **Jasper Lake** | `8086:4dc8` | `v2.2.x/sof-v2.2/intel-signed/sof-jsl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | `8086:4dc8` in PCI table; untested  |
 | **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | **Tiger Lake-LP `8086:a0c8` tested & verified** |
+| **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `2.12.x/sof-ipc4-v2.12/tgl/intel-signed/sof-tgl.ri` | `v2.12.x/sof-ipc4-tplg-v2.12/sof-hda-generic-2ch.tplg` | **IPC4** | **Tiger Lake-LP `8086:a0c8` in development** |
 | **Alder Lake** | `8086:51c8`, `8086:51cc`, `8086:54c8` | `v2.2.x/sof-v2.2/intel-signed/sof-adl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51c8` in PCI table; untested |
 | **Raptor Lake** | `8086:51ca`, `8086:7a50` | `v2.2.x/sof-v2.2/intel-signed/sof-rpl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51ca` in PCI table; untested |
 | **Meteor Lake** | `8086:7e28` | `v2.15.x/sof-ipc4-v2.15/mtl/intel-signed/sof-mtl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
@@ -69,7 +70,9 @@ cd ..
 make
 ```
 
-If the destination files already exist, compare them before replacing them. The driver first requests the base name through firmware(9); if unavailable, it reads `/boot/firmware/<name>.ri` or `.tplg`, then `/boot/firmware/intel/sof/<name>.ri` or `/boot/firmware/intel/sof-tplg/<name>.tplg`. Raw files must be regular files between 1 byte and 16 MiB. Tunable overrides are simple base names without paths or extensions.
+If the destination files already exist, compare them before replacing them. The driver first requests the base name through firmware(9); for IPC3 raw files it then checks `/boot/firmware/ipc3/`, `/boot/firmware/`, and `/boot/firmware/intel/sof/` (or `sof-tplg/` for topology). Raw files must be regular files between 1 byte and 16 MiB. Tunable overrides are simple base names without paths or extensions.
+
+The read-only `hw.snd_intel_sof.ipc` setting is a loader tunable: `auto` (the default) selects IPC3 on supported controllers, and `ipc3` explicitly selects IPC3. `ipc4` is reserved for development: it checks firmware(9), then `/boot/firmware/ipc4/` and `/boot/firmware/intel/sof-ipc4/` (or `sof-ipc4-tplg/`), but fails before DSP boot because IPC4 is not implemented. Firmware(9) registration names are shared between protocols; a registered image still takes precedence over raw files. Change the setting before loading the module.
 
 To override automatic topology selection or the default firmware filename, specify the base name without directory paths or extensions before loading the driver:
 
@@ -102,7 +105,7 @@ service snd_intel_sof status
 
 Stop audio applications before `sudo service snd_intel_sof stop`; the service unloads SOF and reprobes the controller for `snd_hda`. `sudo make deinstall` removes the installed module and service; stop the service first. `DESTDIR` and `PREFIX` can be set for staged installation; the default prefix is `/usr/local` and the module directory is `/boot/modules`.
 
-Optional `/etc/rc.conf` settings are `snd_intel_sof_fw` and `snd_intel_sof_tplg` (firmware and topology base names), `snd_intel_sof_headset_mic` (`-1`, `0`, or `1`), `snd_intel_sof_debug` (debug level), and `snd_intel_sof_module` (module path). Their defaults are empty except for the module path `/boot/modules/snd_intel_sof.ko`. Empty overrides clear stale kernel environment values when the service starts. Firmware and topology overrides take effect when the module loads; stop and start the service to apply changes.
+Optional `/etc/rc.conf` settings are `snd_intel_sof_fw` and `snd_intel_sof_tplg` (firmware and topology base names), `snd_intel_sof_ipc` (`auto`, `ipc3`, or `ipc4`), `snd_intel_sof_headset_mic` (`-1`, `0`, or `1`), `snd_intel_sof_debug` (debug level), and `snd_intel_sof_module` (module path). Their defaults are empty except for the module path `/boot/modules/snd_intel_sof.ko`. Empty overrides clear stale kernel environment values when the service starts. Firmware, topology, and IPC overrides take effect when the module loads; stop and start the service to apply changes.
 
 When migrating from the previous manual setup, remove only the old SOF-specific loader setting and handoff commands from `/boot/loader.conf`, `/etc/rc.conf` (`kld_list`), or `/etc/rc.local` as applicable. Preserve unrelated entries. Do not use `hint.hdac.0.disabled="1"`.
 

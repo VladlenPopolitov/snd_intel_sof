@@ -164,10 +164,10 @@ sof_nhlt_detect_dmic_channels(struct sof_softc *sc)
 
 struct sof_blob_load_task {
 	struct task task;
+	struct sof_softc *sc;
 	struct sof_fw_blob *blob;
 	const char *name;
 	const char *ext;
-	const char *subdir;
 	char path[MAXPATHLEN];
 	int error;
 };
@@ -221,29 +221,45 @@ static void
 sof_load_blob_task(void *arg, int pending)
 {
 	struct sof_blob_load_task *load = arg;
+	const char *directories[3];
+	char intel_dir[64];
+	size_t index, count;
 	int length;
 
-	length = snprintf(load->path, sizeof(load->path), "/boot/firmware/%s%s",
-	    load->name, load->ext);
-	if (length < 0 || (size_t)length >= sizeof(load->path)) {
+	length = snprintf(intel_dir, sizeof(intel_dir), "/boot/firmware/intel/%s%s",
+	    load->sc->ipc_version == SOF_IPC_V4 ? "sof-ipc4" : "sof",
+	    strcmp(load->ext, ".tplg") == 0 ? "-tplg" : "");
+	if (length < 0 || (size_t)length >= sizeof(intel_dir)) {
 		load->error = ENAMETOOLONG;
 		return;
 	}
-	load->error = sof_read_blob_file(load->path, load->blob);
-	if (load->error != ENOENT)
-		return;
-	length = snprintf(load->path, sizeof(load->path), "/boot/firmware/intel/%s/%s%s",
-	    load->subdir, load->name, load->ext);
-	if (length < 0 || (size_t)length >= sizeof(load->path)) {
-		load->error = ENAMETOOLONG;
-		return;
+	count = 0;
+	directories[count++] = load->sc->ipc_version == SOF_IPC_V4 ?
+	    "/boot/firmware/ipc4" : "/boot/firmware/ipc3";
+	if (load->sc->ipc_version == SOF_IPC_V3)
+		directories[count++] = "/boot/firmware";
+	directories[count++] = intel_dir;
+	for (index = 0; index < count; index++) {
+		length = snprintf(load->path, sizeof(load->path), "%s/%s%s",
+		    directories[index], load->name, load->ext);
+		if (length < 0 || (size_t)length >= sizeof(load->path)) {
+			load->error = ENAMETOOLONG;
+			return;
+		}
+		if (load->sc->ipc_version == SOF_IPC_V4)
+			device_printf(load->sc->dev, "IPC4 trying %s\n", load->path);
+		else
+			SOF_INFO(load->sc, "IPC%u trying %s\n",
+			    (unsigned)load->sc->ipc_version, load->path);
+		load->error = sof_read_blob_file(load->path, load->blob);
+		if (load->error != ENOENT)
+			return;
 	}
-	load->error = sof_read_blob_file(load->path, load->blob);
 }
 
 static int
 sof_load_blob(struct sof_softc *sc, const char *name, const char *ext,
-    const char *subdir, struct sof_fw_blob *blob)
+	struct sof_fw_blob *blob)
 {
 	struct sof_blob_load_task load;
 	const char *character;
@@ -275,9 +291,9 @@ sof_load_blob(struct sof_softc *sc, const char *name, const char *ext,
 		return (EAGAIN);
 	}
 	memset(&load, 0, sizeof(load));
+	load.sc = sc;
 	load.name = name;
 	load.ext = ext;
-	load.subdir = subdir;
 	load.blob = blob;
 	TASK_INIT(&load.task, 0, sof_load_blob_task, &load);
 	error = taskqueue_enqueue(taskqueue_thread, &load.task);
@@ -1135,7 +1151,7 @@ sof_dsp_hda_capture_diagnostic(struct sof_softc *sc)
 	if (first == UINT32_MAX || second == UINT32_MAX || second == first) {
 		device_printf(sc->dev, "HDA capture SD1 did not advance; disabling optional pipeline\n");
 		sof_dsp_hda_capture_stop(sc);
-		sof_hda_capture_graph_free(sc);
+		sc->ipc_ops->tplg_fini(sc);
 	}
 }
 
@@ -1986,7 +2002,7 @@ sof_load_topology(struct sof_softc *sc, const char **name, bool manual)
 	int error;
 
 	if (manual)
-		return (sof_load_blob(sc, *name, ".tplg", "sof-tplg",
+		return (sof_load_blob(sc, *name, ".tplg",
 		    &sc->tplg_blob));
 	count = 0;
 	if (sc->nhlt_dmic_mask & 4)
@@ -1999,7 +2015,7 @@ sof_load_topology(struct sof_softc *sc, const char **name, bool manual)
 		candidates[count++] = sc->chip->default_tplg;
 	for (index = 0; index < count; index++) {
 		*name = candidates[index];
-		error = sof_load_blob(sc, *name, ".tplg", "sof-tplg",
+		error = sof_load_blob(sc, *name, ".tplg",
 		    &sc->tplg_blob);
 		if (error != ENOENT || index + 1 == count)
 			return (error);
@@ -2036,10 +2052,15 @@ sof_dsp_init(struct sof_softc *sc, const char *fw_override,
 		return (EIO);
 	}
 
-	err = sof_load_blob(sc, fw_name, ".ri", "sof", &sc->fw_blob);
+	err = sof_load_blob(sc, fw_name, ".ri", &sc->fw_blob);
 	if (err != 0) {
 		device_printf(sc->dev, "firmware '%s' load failed: %d\n", fw_name, err);
 		return (err);
+	}
+	if (sc->ipc_version == SOF_IPC_V4) {
+		device_printf(sc->dev, "IPC4 firmware found, but IPC4 is not implemented\n");
+		sof_release_blob(&sc->fw_blob);
+		return (EOPNOTSUPP);
 	}
 	cpd_off = sof_find_cpd_offset(sc->fw_blob.data, sc->fw_blob.size);
 	payload_len = sc->fw_blob.size - cpd_off;
@@ -2077,7 +2098,7 @@ sof_dsp_init(struct sof_softc *sc, const char *fw_override,
 
 	sc->dsp_ready = true;
 
-	err = sof_tplg_init(sc);
+	err = sc->ipc_ops->tplg_init(sc);
 	if (err != 0) {
 		device_printf(sc->dev, "topology setup failed: %d\n", err);
 		goto fail;
@@ -2109,8 +2130,7 @@ sof_dsp_suspend(struct sof_softc *sc)
 	sof_stop_silent_playback(sc);
 	sof_stop_cyclic_capture(sc);
 	sof_dsp_hda_capture_stop(sc);
-	if (sc->dsp_ready && sc->hda_cap_pipe_created)
-		sof_hda_capture_graph_free(sc);
+	sc->ipc_ops->tplg_fini(sc);
 	if (sc->play_dma_kva != NULL) {
 		memset(sof_dsp_playback_buffer(sc), 0, SOF_PLAYBACK_RING_SIZE);
 		bus_dmamap_sync(sc->play_dma_tag, sc->play_dma_map,
@@ -2152,7 +2172,7 @@ sof_dsp_resume(struct sof_softc *sc)
 	if (err != 0)
 		return (err);
 	sc->dsp_ready = true;
-	err = sof_tplg_init(sc);
+	err = sc->ipc_ops->tplg_init(sc);
 	if (err != 0)
 		goto fail;
 	err = sof_start_cyclic_capture(sc);
@@ -2193,8 +2213,8 @@ sof_dsp_fini(struct sof_softc *sc)
 	sof_stop_silent_playback(sc);
 	sof_stop_cyclic_capture(sc);
 	sof_dsp_hda_capture_stop(sc);
-	if (sc->dsp_ready && sc->hda_cap_pipe_created)
-		sof_hda_capture_graph_free(sc);
+	if (sc->ipc_ops != NULL)
+		sc->ipc_ops->tplg_fini(sc);
 
 	if (sc->dsp_res != NULL && sc->dsp_ready) {
 		v = sof_dsp_read4(sc, SOF_DSP_ADSPCS);

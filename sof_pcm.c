@@ -538,7 +538,7 @@ sof_pcm_resume(struct sof_softc *sc)
 		mic_left = sc->saved_mic_left;
 		mic_right = sc->saved_mic_right;
 		mtx_unlock(&sc->mtx);
-		err = sof_ipc_set_dmic_gain(sc, mic_left, mic_right);
+		err = sc->ipc_ops->set_capture_gain(sc, mic_left, mic_right);
 		if (err == 0)
 			sof_hda_codec_set_mic_gain(sc, mic_left, mic_right);
 		mtx_lock(&sc->mtx);
@@ -614,7 +614,7 @@ sof_mixer_set(struct snd_mixer *m, unsigned dev, unsigned left, unsigned right)
 		}
 		sc->active_ops++;
 		mtx_unlock(&sc->mtx);
-		err = sof_ipc_set_dmic_gain(sc, left, right);
+		err = sc->ipc_ops->set_capture_gain(sc, left, right);
 		if (err == 0)
 			sof_hda_codec_set_mic_gain(sc, left, right);
 		if (err == 0) {

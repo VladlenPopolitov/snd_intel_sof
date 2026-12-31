@@ -19,6 +19,7 @@ load_rc_config "$name"
 : ${snd_intel_sof_tplg:=""}
 : ${snd_intel_sof_headset_mic:=""}
 : ${snd_intel_sof_debug:=""}
+: ${snd_intel_sof_ipc:=""}
 : ${snd_intel_sof_module:="/boot/modules/snd_intel_sof.ko"}
 
 snd_intel_sof_devices()
@@ -65,11 +66,16 @@ snd_intel_sof_start()
 	""|-1|0|1) ;;
 	*) warn "snd_intel_sof_headset_mic must be -1, 0, or 1"; return 1 ;;
 	esac
+	case "$snd_intel_sof_ipc" in
+	""|auto|ipc3|ipc4) ;;
+	*) warn "snd_intel_sof_ipc must be auto, ipc3, or ipc4"; return 1 ;;
+	esac
 	kenv hw.snd_intel_sof.enable=1 >/dev/null || return 1
 	snd_intel_sof_setenv hw.snd_intel_sof.fw "$snd_intel_sof_fw" || return 1
 	snd_intel_sof_setenv hw.snd_intel_sof.tplg "$snd_intel_sof_tplg" || return 1
 	snd_intel_sof_setenv hw.snd_intel_sof.headset_mic "$snd_intel_sof_headset_mic" || return 1
 	snd_intel_sof_setenv hw.snd_intel_sof.debug "$snd_intel_sof_debug" || return 1
+	snd_intel_sof_setenv hw.snd_intel_sof.ipc "$snd_intel_sof_ipc" || return 1
 	if ! kldstat -q -m pci/snd_intel_sof; then
 		if [ -f "$snd_intel_sof_module" ]; then
 			kldload "$snd_intel_sof_module" || return 1

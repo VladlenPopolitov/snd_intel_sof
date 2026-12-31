@@ -15,6 +15,11 @@ SYSCTL_INT(_hw_snd_intel_sof, OID_AUTO, debug, CTLFLAG_RWTUN, &sof_debug, 0,
 SYSCTL_STRING(_hw_snd_intel_sof, OID_AUTO, version, CTLFLAG_RD,
 	SND_INTEL_SOF_VERSION, 0, "Driver version");
 
+static char sof_ipc_mode[8] = "auto";
+TUNABLE_STR("hw.snd_intel_sof.ipc", sof_ipc_mode, sizeof(sof_ipc_mode));
+SYSCTL_STRING(_hw_snd_intel_sof, OID_AUTO, ipc, CTLFLAG_RD,
+    sof_ipc_mode, sizeof(sof_ipc_mode), "IPC protocol selection (auto, ipc3, ipc4)");
+
 static int sof_enable = 0;
 TUNABLE_INT("hw.snd_intel_sof.enable", &sof_enable);
 
@@ -269,6 +274,19 @@ sof_attach(device_t dev)
 	sc = device_get_softc(dev);
 	sc->dev = dev;
 	sc->chip = sof_lookup_chip(dev);
+	if (strcmp(sof_ipc_mode, "auto") == 0 || strcmp(sof_ipc_mode, "ipc3") == 0) {
+		sc->ipc_version = SOF_IPC_V3;
+		sc->ipc_ops = &sof_ipc3_ops;
+	} else if (strcmp(sof_ipc_mode, "ipc4") == 0) {
+		sc->ipc_version = SOF_IPC_V4;
+		sc->ipc_ops = NULL;
+	} else {
+		device_printf(dev, "invalid hw.snd_intel_sof.ipc '%s' (expected auto, ipc3, or ipc4)\n",
+		    sof_ipc_mode);
+		return (EINVAL);
+	}
+	device_printf(dev, "selected IPC%u (setting %s)\n",
+	    (unsigned)sc->ipc_version, sof_ipc_mode);
 	mtx_init(&sc->mtx, device_get_nameunit(dev), "snd_sof", MTX_DEF);
 	mtx_init(&sc->ipc_mtx, "sof ipc", NULL, MTX_DEF);
 	cv_init(&sc->quiesce_cv, "sofquiesce");

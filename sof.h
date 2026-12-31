@@ -225,6 +225,22 @@ struct sof_hda_codec {
 };
 
 struct sof_pcm_chan;
+struct sof_softc;
+
+enum sof_ipc_version {
+	SOF_IPC_AUTO = 0,
+	SOF_IPC_V3 = 3,
+	SOF_IPC_V4 = 4
+};
+
+struct sof_ipc_ops {
+	int (*tplg_init)(struct sof_softc *sc);
+	void (*tplg_fini)(struct sof_softc *sc);
+	int (*set_capture_gain)(struct sof_softc *sc, unsigned left, unsigned right);
+	int (*quirks)(struct sof_softc *sc);
+};
+
+extern const struct sof_ipc_ops sof_ipc3_ops;
 
 struct sof_fw_blob {
 	const void *data;
@@ -252,6 +268,8 @@ struct sof_softc {
 	int			saved_headset_mic_mode;
 	struct sysctl_ctx_list headset_sysctl_ctx;
 	const struct sof_chip_info *chip;
+	enum sof_ipc_version ipc_version;
+	const struct sof_ipc_ops *ipc_ops;
 
 	/* MMIO Resources */
 	int			hda_rid;

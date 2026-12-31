@@ -1903,3 +1903,17 @@ out:
 	return (err);
 }
 
+static void
+sof_ipc3_tplg_fini(struct sof_softc *sc)
+{
+	if (sc->dsp_ready && sc->hda_cap_pipe_created)
+		sof_hda_capture_graph_free(sc);
+}
+
+const struct sof_ipc_ops sof_ipc3_ops = {
+	.tplg_init = sof_tplg_init,
+	.tplg_fini = sof_ipc3_tplg_fini,
+	.set_capture_gain = sof_ipc_set_dmic_gain,
+	.quirks = NULL,
+};
+
