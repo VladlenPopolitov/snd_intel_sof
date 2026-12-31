@@ -54,7 +54,9 @@ The snd_intel_sof driver provides full-duplex audio playback and internal digita
 
 On modern Intel laptops (such as Tiger Lake and newer platforms), built-in microphones use a Pulse-Density Modulation (PDM) interface connected directly to the cAVS Audio DSP rather than to an external High Definition Audio (HDA) codec. Because the standard FreeBSD snd_hda(4) driver only communicates with HDA codecs, internal microphones on these systems are unavailable without an SOF driver.
 
-The snd_intel_sof driver initializes the Intel cAVS Audio DSP, loads SOF firmware and an IPC3 topology, enables PDM DMIC capture, configures speaker/headphone routes, and registers sound(4) PCM and mixer devices. Version 0.1.2 supports hardware capture gain/mute through `mic` and `rec`, automatic 3.5 mm playback switching, expanded cAVS 2.x PCI IDs, and resilient iDisplay auxiliary codec probe handling on resume. USB audio remains handled by snd_uaudio(4).
+The snd_intel_sof driver initializes the Intel cAVS Audio DSP, loads SOF firmware and an IPC3 topology, enables PDM DMIC capture, configures speaker/headphone routes, and registers sound(4) PCM and mixer devices. Version 0.1.3 supports hardware capture gain/mute through `mic` and `rec`, automatic 3.5 mm playback switching, expanded cAVS 2.x PCI IDs, and resilient iDisplay auxiliary codec probe handling on resume. USB audio remains handled by snd_uaudio(4).
+
+Unless a topology is manually specified, the driver selects among 1-, 2-, and 4-channel DMIC capture formats advertised by ACPI NHLT, in descending order. If a selected topology file is missing, it tries the next advertised format and prints a retry notice to `dmesg` regardless of debug level. Other load errors stop selection. When NHLT is unavailable or has no supported format, it tries the default 2-channel topology. The 1- and 4-channel paths remain unverified on hardware. See [DMIC topology selection](docs/DMIC_TOPOLOGY.md) for details.
 
 # HARDWARE
 
@@ -62,7 +64,7 @@ The tested target is Intel Tiger Lake-LP cAVS 2.5, PCI vendor `0x8086`, device `
 
 # SYSCTL VARIABLES
 
-`hw.snd_intel_sof.version` is a read-only string reporting the driver version, currently `0.1.2`. It is separate from the kernel linker module revision.
+`hw.snd_intel_sof.version` is a read-only string reporting the driver version, currently `0.1.3`. It is separate from the kernel linker module revision.
 
 `hw.snd_intel_sof.debug` controls driver diagnostics: `0` disables debug logs, `1` enables lifecycle and trace-window messages, and `2` adds periodic polling and codec readbacks. It is also a loader tunable. `debug.bootverbose` enables driver attach/probe information where exposed by the running kernel; it does not by itself enable level-1/2 logs. `hw.snd.verbose` controls FreeBSD sound(4) diagnostic detail. Verbose settings can produce substantial log output.
 
@@ -70,7 +72,7 @@ The tested target is Intel Tiger Lake-LP cAVS 2.5, PCI vendor `0x8086`, device `
 
 - `hw.snd_intel_sof.enable`: Set to `1` before loading the driver to allow PCI probing. Default: `0`.
 - `hw.snd_intel_sof.fw`: Optional firmware registration or raw-file base name; default `sof-tgl` on Tiger Lake-LP.
-- `hw.snd_intel_sof.tplg`: Optional topology registration or raw-file base name; default `sof-hda-generic-2ch`.
+- `hw.snd_intel_sof.tplg`: Optional topology registration or raw-file base name; overrides NHLT selection without fallback. If NHLT provides no supported format, the automatic default is `sof-hda-generic-2ch`.
 
 The driver does not implement `hint.pcm.0.fw` or `hint.pcm.0.tplg`. Overrides are base names, not arbitrary paths; `.ri` and `.tplg` are appended for raw files.
 
@@ -111,7 +113,7 @@ sound(4), snd_hda(4), snd_uaudio(4), devctl(8), kldload(8), loader.conf(5), mixe
 
 # HISTORY
 
-Version `0.1.2` adds hardware DMIC PGA gain/mute, iDisplay RIRB resume resilience, 11 cAVS 2.x IPC3 PCI IDs, and persistent post-mount boot handoff to the out-of-tree experimental FreeBSD driver.
+Version `0.1.3` adds NHLT-based DMIC topology selection and ordered fallback across advertised formats. Version `0.1.2` added hardware DMIC PGA gain/mute, iDisplay RIRB resume resilience, 11 cAVS 2.x IPC3 PCI IDs, and persistent post-mount boot handoff to the out-of-tree experimental FreeBSD driver.
 
 # AUTHORS
 

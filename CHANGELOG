@@ -1,3 +1,8 @@
+0.1.3
+- Select 1-, 2-, or 4-channel DMIC topologies using ACPI NHLT capture formats.
+- Retry missing topologies in descending advertised order and log retries unconditionally; preserve manual overrides.
+- Document topology selection, fallback, and hardware validation limits.
+
 0.1.2
 - Add hardware DMIC PGA gain/mute through mixer mic and rec; 0.00 mutes capture.
 - Harden iDisplay codec RIRB timeout handling during probe and suspend/resume.

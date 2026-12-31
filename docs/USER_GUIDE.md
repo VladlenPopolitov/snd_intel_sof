@@ -51,7 +51,7 @@ Each part of the filename `sof-hda-generic-2ch.tplg` tells the SOF driver what h
 
 ### Automatic DMIC Topology Selection
 
-See [DMIC topology selection and fallback](DESCRIPTION.md) for channel detection, log messages, and manual overrides.
+See [DMIC topology selection and fallback](DMIC_TOPOLOGY.md) for channel detection, log messages, and manual overrides.
 
 ### Example of the Firmware Install
 
