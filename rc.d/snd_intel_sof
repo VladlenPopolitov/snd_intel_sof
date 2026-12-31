@@ -1,0 +1,159 @@
+#!/bin/sh
+# PROVIDE: snd_intel_sof
+# REQUIRE: FILESYSTEMS
+# BEFORE: mixer
+# KEYWORD: nojail shutdown
+
+. /etc/rc.subr
+
+name="snd_intel_sof"
+rcvar="snd_intel_sof_enable"
+start_cmd="snd_intel_sof_start"
+stop_cmd="snd_intel_sof_stop"
+status_cmd="snd_intel_sof_status"
+extra_commands="status"
+
+load_rc_config "$name"
+: ${snd_intel_sof_enable:="NO"}
+: ${snd_intel_sof_fw:=""}
+: ${snd_intel_sof_tplg:=""}
+: ${snd_intel_sof_headset_mic:=""}
+: ${snd_intel_sof_debug:=""}
+: ${snd_intel_sof_module:="/boot/modules/snd_intel_sof.ko"}
+
+snd_intel_sof_devices()
+{
+	pciconf -l | awk '
+	{
+		line = tolower($0)
+		if (line !~ /class=0x04[0-9a-f][0-9a-f][0-9a-f][0-9a-f]/ ||
+		    line !~ /vendor=0x8086/ ||
+		    line !~ /device=0x(02c8|06c8|34c8|4dc8|a0c8|43c8|51c8|51cc|54c8|51ca|7a50)([[:space:]]|$)/)
+			next
+		split($1, parts, "@")
+		sub(/:$/, "", parts[2])
+		print parts[2], parts[1]
+	}'
+}
+
+snd_intel_sof_setenv()
+{
+	if [ -n "$2" ]; then
+		kenv "$1=$2" >/dev/null
+	elif kenv "$1" >/dev/null 2>&1; then
+		kenv -u "$1" >/dev/null
+	fi
+}
+
+snd_intel_sof_attach_unbound()
+{
+	current=$(snd_intel_sof_devices | awk -v address="$1" '$1 == address { print $2 }')
+	case "$current" in
+	none[0-9]*) devctl attach "$1" ;;
+	*) return 0 ;;
+	esac
+}
+
+snd_intel_sof_start()
+{
+	devices=$(snd_intel_sof_devices) || return 1
+	if [ -z "$devices" ]; then
+		warn "No supported Intel SOF audio controller found"
+		return 1
+	fi
+	case "$snd_intel_sof_headset_mic" in
+	""|-1|0|1) ;;
+	*) warn "snd_intel_sof_headset_mic must be -1, 0, or 1"; return 1 ;;
+	esac
+	kenv hw.snd_intel_sof.enable=1 >/dev/null || return 1
+	snd_intel_sof_setenv hw.snd_intel_sof.fw "$snd_intel_sof_fw" || return 1
+	snd_intel_sof_setenv hw.snd_intel_sof.tplg "$snd_intel_sof_tplg" || return 1
+	snd_intel_sof_setenv hw.snd_intel_sof.headset_mic "$snd_intel_sof_headset_mic" || return 1
+	snd_intel_sof_setenv hw.snd_intel_sof.debug "$snd_intel_sof_debug" || return 1
+	if ! kldstat -q -m pci/snd_intel_sof; then
+		if [ -f "$snd_intel_sof_module" ]; then
+			kldload "$snd_intel_sof_module" || return 1
+		else
+			kldload snd_intel_sof || return 1
+		fi
+	fi
+	devices=$(snd_intel_sof_devices) || return 1
+	printf '%s\n' "$devices" | while read -r address driver; do
+		case "$driver" in
+		hdac[0-9]*)
+			devctl detach "$driver" || exit 1
+			devctl rescan "${address%%:*}" || exit 1
+			snd_intel_sof_attach_unbound "$address" || exit 1
+			;;
+		none[0-9]*)
+			if devinfo -v | grep -F "$address" | grep -q '(disabled)'; then
+				devctl enable "$address" || exit 1
+			else
+				devctl rescan "${address%%:*}" || exit 1
+			fi
+			snd_intel_sof_attach_unbound "$address" || exit 1
+			;;
+		esac
+	done || return 1
+	if ! snd_intel_sof_devices | grep -q '^.* pcm[0-9][0-9]*$'; then
+		warn "SOF module loaded but no supported controller attached; check dmesg"
+		return 1
+	fi
+	return 0
+}
+
+snd_intel_sof_stop()
+{
+	devices=$(snd_intel_sof_devices) || return 1
+	if kldstat -q -m pci/snd_intel_sof; then
+		printf '%s\n' "$devices" | while read -r address driver; do
+			case "$driver" in
+			pcm[0-9]*)
+				pcm_device="/dev/dsp${driver#pcm}"
+				if [ -e "$pcm_device" ] &&
+				    fstat "$pcm_device" | awk 'NR > 1 { found = 1 } END { exit !found }'; then
+					warn "$pcm_device is busy; stop audio applications first"
+					exit 1
+				fi
+				;;
+			esac
+		done || return 1
+	fi
+	enabled=$(kenv hw.snd_intel_sof.enable 2>/dev/null || :)
+	if kenv hw.snd_intel_sof.enable >/dev/null 2>&1; then
+		kenv -u hw.snd_intel_sof.enable >/dev/null || return 1
+	fi
+	if kldstat -q -m pci/snd_intel_sof; then
+		if ! kldunload snd_intel_sof; then
+			if [ -n "$enabled" ]; then
+				kenv "hw.snd_intel_sof.enable=$enabled" >/dev/null
+			fi
+			warn "Cannot unload snd_intel_sof; an audio device may be busy"
+			return 1
+		fi
+	fi
+	printf '%s\n' "$devices" | awk '{split($1, a, ":"); if (a[1] != "") print a[1]}' |
+	    sort -u | while read -r bus; do
+		devctl rescan "$bus" || exit 1
+	done || return 1
+	snd_intel_sof_devices | while read -r address driver; do
+		snd_intel_sof_attach_unbound "$address" || exit 1
+	done
+}
+
+snd_intel_sof_status()
+{
+	if ! kldstat -q -m pci/snd_intel_sof; then
+		echo "snd_intel_sof is not loaded"
+		return 1
+	fi
+	echo "snd_intel_sof is loaded (version $(sysctl -n hw.snd_intel_sof.version 2>/dev/null))"
+	snd_intel_sof_devices | while read -r address driver; do
+		echo "Controller: $address ($driver)"
+		case "$driver" in
+		pcm[0-9]*) grep "^$driver:" /dev/sndstat ;;
+		esac
+	done
+}
+
+run_rc_command "$1"

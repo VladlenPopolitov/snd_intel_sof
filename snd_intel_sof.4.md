@@ -4,34 +4,18 @@
 
 # SYNOPSIS
 
-Persistent post-mount handoff uses the three files below. Install the module in `/boot/modules/`, enable it in `/boot/loader.conf`, and load it in `/etc/rc.local`:
+Install the module and rc.d service, then enable and start it:
 
 ```sh
 make
-sudo install -m 0555 ./snd_intel_sof.ko /boot/modules/
-sudo kldxref /boot/modules
+sudo make install
+sudo sysrc snd_intel_sof_enable="YES"
+sudo service snd_intel_sof start
+service snd_intel_sof status
+sudo service snd_intel_sof stop
 ```
 
-```conf
-# /boot/loader.conf
-hw.snd_intel_sof.enable="1"
-```
-
-```sh
-# /etc/rc.local
-#!/bin/sh
-if devinfo -u | grep -q "hdac0"; then
-    devctl detach -f hdac0
-fi
-sleep 1
-kldload snd_intel_sof
-```
-
-```sh
-sudo chmod 0755 /etc/rc.local
-```
-
-Do not use `hint.hdac.0.disabled="1"`; it disables probing of the PCI `device_t` slot and requires an explicit `devctl enable`.
+The service runs after filesystems are available and before mixer initialization. Remove obsolete SOF-specific loader, kld_list and rc.local handoff entries when migrating; preserve unrelated settings. Do not use `hint.hdac.0.disabled="1"`.
 
 Place matching IPC3 `sof-tgl.ri` and `sof-hda-generic-2ch.tplg` in `/boot/firmware/`, then load the driver after root is mounted. Identify the target controller with pciconf(8) and detach its competing driver only after confirming the device:
 
@@ -39,6 +23,7 @@ Place matching IPC3 `sof-tgl.ri` and `sof-hda-generic-2ch.tplg` in `/boot/firmwa
 devctl detach hdac0
 kenv hw.snd_intel_sof.enable=1
 kldload snd_intel_sof
+devctl attach pci0:0:31:3
 ```
 
 Loading `snd_intel_sof` early from loader.conf(5) does not by itself guarantee raw files are available when the device attaches. For early loading, a preloaded firmware(9) bundle is an alternative; raw-file post-mount attachment is described in the User Guide.
@@ -51,7 +36,7 @@ The snd_intel_sof driver provides full-duplex audio playback and internal digita
 
 On modern Intel laptops (such as Tiger Lake and newer platforms), built-in microphones use a Pulse-Density Modulation (PDM) interface connected directly to the cAVS Audio DSP rather than to an external High Definition Audio (HDA) codec. Because the standard FreeBSD snd_hda(4) driver only communicates with HDA codecs, internal microphones on these systems are unavailable without an SOF driver.
 
-The snd_intel_sof driver initializes the Intel cAVS Audio DSP, loads SOF firmware and an IPC3 topology, enables PDM DMIC and supported TRRS headset microphone capture, configures speaker/headphone routes, and registers sound(4) PCM and mixer devices. Version 0.1.4 supports switching between internal DMIC and headset capture and hardware gain/mute through `mic` and `rec`. USB audio remains handled by snd_uaudio(4).
+The snd_intel_sof driver initializes the Intel cAVS Audio DSP, loads SOF firmware and an IPC3 topology, enables PDM DMIC and supported TRRS headset microphone capture, configures speaker/headphone routes, and registers sound(4) PCM and mixer devices. Version 0.1.5 adds an rc.d service for boot and runtime handoff. USB audio remains handled by snd_uaudio(4).
 
 Unless a topology is manually specified, the driver selects among 1-, 2-, and 4-channel DMIC capture formats advertised by ACPI NHLT, in descending order. If a selected topology file is missing, it tries the next advertised format and prints a retry notice to `dmesg` regardless of debug level. Other load errors stop selection. When NHLT is unavailable or has no supported format, it tries the default 2-channel topology. The 1- and 4-channel paths remain unverified on hardware. See [DMIC topology selection](docs/DMIC_TOPOLOGY.md) for details.
 
@@ -61,13 +46,15 @@ The tested target is Intel Tiger Lake-LP cAVS 2.5, PCI vendor `0x8086`, device `
 
 # SYSCTL VARIABLES
 
-`hw.snd_intel_sof.version` is a read-only string reporting the driver version, currently `0.1.4`. It is separate from the kernel linker module revision.
+`hw.snd_intel_sof.version` is a read-only string reporting the driver version, currently `0.1.5`. It is separate from the kernel linker module revision.
 
 `hw.snd_intel_sof.headset_mic` selects the capture source: `-1` uses automatic detection, `0` selects the internal DMIC, and `1` selects the headset microphone while the headphone jack is plugged in. If the headset pipeline or matching 48 kHz stereo S32_LE PCM format is unavailable, the driver uses the DMIC.
 
 `hw.snd_intel_sof.debug` controls driver diagnostics: `0` disables debug logs, `1` enables lifecycle and trace-window messages, and `2` adds periodic polling and codec readbacks. It is also a loader tunable. `debug.bootverbose` enables driver attach/probe information where exposed by the running kernel; it does not by itself enable level-1/2 logs. `hw.snd.verbose` controls FreeBSD sound(4) diagnostic detail. Verbose settings can produce substantial log output.
 
 # LOADER TUNABLES
+
+The rc.d service uses `snd_intel_sof_enable` (default `NO`) and optional rc.conf variables `snd_intel_sof_fw`, `snd_intel_sof_tplg`, `snd_intel_sof_headset_mic`, and `snd_intel_sof_debug` to set the corresponding kernel environment values before loading. `snd_intel_sof_module` optionally overrides the default `/boot/modules/snd_intel_sof.ko` path. Firmware and topology changes require a service restart.
 
 - `hw.snd_intel_sof.enable`: Set to `1` before loading the driver to allow PCI probing. Default: `0`.
 - `hw.snd_intel_sof.fw`: Optional firmware registration or raw-file base name; default `sof-tgl` on Tiger Lake-LP.
@@ -112,7 +99,7 @@ sound(4), snd_hda(4), snd_uaudio(4), devctl(8), kldload(8), loader.conf(5), mixe
 
 # HISTORY
 
-Version `0.1.4` adds TRRS headset microphone capture and dynamic source switching. Version `0.1.3` added NHLT-based DMIC topology selection and ordered fallback across advertised formats. Version `0.1.2` added hardware DMIC PGA gain/mute, iDisplay RIRB resume resilience, 11 cAVS 2.x IPC3 PCI IDs, and persistent post-mount boot handoff to the out-of-tree experimental FreeBSD driver.
+Version `0.1.5` adds an rc.d service and staged install support. Version `0.1.4` added TRRS headset microphone capture and dynamic source switching. Version `0.1.3` added NHLT-based DMIC topology selection and ordered fallback across advertised formats. Version `0.1.2` added hardware DMIC PGA gain/mute, iDisplay RIRB resume resilience, 11 cAVS 2.x IPC3 PCI IDs, and persistent post-mount boot handoff to the out-of-tree experimental FreeBSD driver.
 
 # AUTHORS
 

@@ -88,7 +88,25 @@ hw.snd_intel_sof.fw="sof-tgl"
 ```
 
 
-## Temporary Driver Handoff
+## Service Installation
+
+Install matching firmware first, then build and enable the service:
+
+```sh
+make
+sudo make install
+sudo sysrc snd_intel_sof_enable="YES"
+sudo service snd_intel_sof start
+service snd_intel_sof status
+```
+
+Stop audio applications before `sudo service snd_intel_sof stop`; the service unloads SOF and reprobes the controller for `snd_hda`. `sudo make deinstall` removes the installed module and service; stop the service first. `DESTDIR` and `PREFIX` can be set for staged installation; the default prefix is `/usr/local` and the module directory is `/boot/modules`.
+
+Optional `/etc/rc.conf` settings are `snd_intel_sof_fw` and `snd_intel_sof_tplg` (firmware and topology base names), `snd_intel_sof_headset_mic` (`-1`, `0`, or `1`), `snd_intel_sof_debug` (debug level), and `snd_intel_sof_module` (module path). Their defaults are empty except for the module path `/boot/modules/snd_intel_sof.ko`. Empty overrides clear stale kernel environment values when the service starts. Firmware and topology overrides take effect when the module loads; stop and start the service to apply changes.
+
+When migrating from the previous manual setup, remove only the old SOF-specific loader setting and handoff commands from `/boot/loader.conf`, `/etc/rc.conf` (`kld_list`), or `/etc/rc.local` as applicable. Preserve unrelated entries. Do not use `hint.hdac.0.disabled="1"`.
+
+## Manual Driver Handoff
 
 The SOF module's probe is disabled by default. First, find your Intel audio controller's driver unit (`hdac0`) and PCI location (`pci0:0:31:3`) with `pciconf(8)`:
 
@@ -111,50 +129,11 @@ Stop any running audio applications, enable `snd_intel_sof`, detach the competin
 sudo kenv hw.snd_intel_sof.enable=1
 sudo devctl detach hdac0
 sudo kldload ./snd_intel_sof.ko
+sudo devctl attach pci0:0:31:3
 cat /dev/sndstat
 ```
 
-*(You can also pass the PCI location directly, for example `sudo devctl detach pci0:0:31:3`.)* If `snd_intel_sof.ko` was already loaded before detaching `hdac0`, unload and reload it (`sudo kldunload snd_intel_sof && sudo kldload ./snd_intel_sof.ko`) to trigger a fresh probe. To restore the built-in `snd_hda(4)` driver without rebooting, unload `snd_intel_sof` and rescan the PCI bus (`sudo kldunload snd_intel_sof && sudo devctl rescan pci0`).
-
-## Persistent Post-Mount Boot Setup
-
-Do not use `hint.hdac.0.disabled="1"`. That hint marks the PCI `device_t` slot as disabled, so `newbus` skips normal probing and the SOF controller must later be enabled manually with `devctl enable`. It prevents a clean automatic handoff after root and `/boot/firmware/` become available.
-
-Install the module after a successful build:
-
-```sh
-make
-sudo install -m 0555 ./snd_intel_sof.ko /boot/modules/
-sudo kldxref /boot/modules
-```
-
-Enable it in `/boot/loader.conf` and reboot:
-```conf
-# /boot/loader.conf
-hw.snd_intel_sof.enable="1"
-```
-
-or run in command line:
-```sh
-kenv hw.snd_intel_sof.enable=1
-```
-
-Create `/etc/rc.local` with mode `0755` to detach the standard HDA controller after root and firmware become available (`sleep` required due to delay of snd_hda during detach, it depends on hardware state):
-
-```sh
-#!/bin/sh
-if devinfo -u | grep -q "hdac0"; then
-    devctl detach -f hdac0
-fi
-sleep 1
-kldload snd_intel_sof
-```
-
-```sh
-sudo chmod 0755 /etc/rc.local
-```
-
-Verify the actual competing device and PCM unit with `devinfo -rv` and `cat /dev/sndstat`; replace `hdac0` if your host uses a different unit.
+*(You can also pass the PCI location directly to `devctl detach`.)* Substitute the actual PCI location; explicit `devctl attach` is needed when the function remains unbound after loading. To restore `snd_hda(4)`, unset `hw.snd_intel_sof.enable` with `kenv -u`, unload the SOF module, rescan the parent PCI bus and explicitly attach the unbound PCI function if necessary.
 
 ## Using Audio
 

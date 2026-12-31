@@ -37,7 +37,7 @@
 #include <ipc/stream.h>
 #include <ipc/dai.h>
 
-#define SND_INTEL_SOF_VERSION	"0.1.4"
+#define SND_INTEL_SOF_VERSION	"0.1.5"
 
 extern int sof_debug;
 

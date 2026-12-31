@@ -1,3 +1,7 @@
+0.1.5
+- Add a FreeBSD rc.d service for boot and runtime handoff between snd_hda and snd_intel_sof.
+- Install and deinstall the kernel module and service with DESTDIR and PREFIX support.
+
 0.1.4
 - Add ALC255 TRRS headset capture through HDA1.IN and SD1 with live DMIC/headset source switching.
 - Mirror mic and rec gain/mute to the headset capture PGA and expose headset source selection through hw.snd_intel_sof.headset_mic.
