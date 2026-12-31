@@ -118,9 +118,8 @@ sof_nhlt_parse(const uint8_t *data, size_t length)
 			if (config_size > end - pos)
 				return (0);
 			if (data[offset + 4] == 2 && data[offset + 17] == 1 &&
-			    (channels == 1 || channels == 2 || channels == 4) &&
-			    channels > result)
-				result = (uint8_t)channels;
+			    (channels == 1 || channels == 2 || channels == 4))
+				result |= (uint8_t)channels;
 			pos += config_size;
 		}
 		offset = end;
@@ -135,6 +134,7 @@ sof_nhlt_detect_dmic_channels(struct sof_softc *sc)
 	ACPI_STATUS status;
 	uint8_t channels;
 
+	sc->nhlt_dmic_mask = 0;
 	status = AcpiGetTable("NHLT", 0, &header);
 	if (ACPI_FAILURE(status) || header == NULL) {
 		SOF_INFO(sc, "ACPI NHLT: table unavailable\n");
@@ -145,11 +145,15 @@ sof_nhlt_detect_dmic_channels(struct sof_softc *sc)
 		AcpiPutTable(header);
 		return (0);
 	}
-	channels = sof_nhlt_parse((const uint8_t *)header, header->Length);
+	sc->nhlt_dmic_mask = sof_nhlt_parse((const uint8_t *)header,
+	    header->Length);
 	AcpiPutTable(header);
+	channels = (sc->nhlt_dmic_mask & 4) ? 4 :
+	    (sc->nhlt_dmic_mask & 2) ? 2 :
+	    (sc->nhlt_dmic_mask & 1) ? 1 : 0;
 	if (channels != 0)
-		SOF_INFO(sc, "ACPI NHLT: detected %u-channel DMIC capture endpoint\n",
-		    channels);
+		SOF_INFO(sc, "ACPI NHLT: detected %u-channel DMIC capture endpoint (format mask=0x%02x)\n",
+		    channels, sc->nhlt_dmic_mask);
 	else
 		SOF_INFO(sc, "ACPI NHLT: no supported DMIC capture endpoint\n");
 	return (channels);
@@ -1680,18 +1684,32 @@ sof_nhlt_topology_name(struct sof_softc *sc, const char *override,
 static int
 sof_load_topology(struct sof_softc *sc, const char **name, bool manual)
 {
+	const char *candidates[3];
+	unsigned count, index;
 	int error;
 
-	error = sof_load_blob(sc, *name, ".tplg", "sof-tplg", &sc->tplg_blob);
-	if (error == ENOENT && !manual &&
-	    strcmp(*name, sc->chip->default_tplg) != 0) {
-		SOF_INFO(sc, "topology '%s' not installed; retrying '%s'\n",
-		    *name, sc->chip->default_tplg);
-		*name = sc->chip->default_tplg;
+	if (manual)
+		return (sof_load_blob(sc, *name, ".tplg", "sof-tplg",
+		    &sc->tplg_blob));
+	count = 0;
+	if (sc->nhlt_dmic_mask & 4)
+		candidates[count++] = "sof-hda-generic-4ch";
+	if (sc->nhlt_dmic_mask & 2)
+		candidates[count++] = "sof-hda-generic-2ch";
+	if (sc->nhlt_dmic_mask & 1)
+		candidates[count++] = "sof-hda-generic-1ch";
+	if (count == 0)
+		candidates[count++] = sc->chip->default_tplg;
+	for (index = 0; index < count; index++) {
+		*name = candidates[index];
 		error = sof_load_blob(sc, *name, ".tplg", "sof-tplg",
 		    &sc->tplg_blob);
+		if (error != ENOENT || index + 1 == count)
+			return (error);
+		device_printf(sc->dev, "topology '%s' not found; trying '%s'\n",
+		    candidates[index], candidates[index + 1]);
 	}
-	return (error);
+	return (ENOENT);
 }
 
 int

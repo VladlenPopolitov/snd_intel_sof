@@ -49,7 +49,9 @@ Each part of the filename `sof-hda-generic-2ch.tplg` tells the SOF driver what h
 
 (Note: Make sure to copy `sof-hda-generic-2ch.tplg` from `sof-tplg/` rather than `sof-ipc4-tplg/`, because `sof-ipc4-tplg/` contains `IPC4` module blobs whereas `sof-tplg/` contains the `IPC3` topology used by your driver.)
 
-Without a topology override, the driver selects the largest supported 1-, 2-, or 4-channel DMIC capture format advertised by ACPI NHLT. If NHLT is unavailable or has no supported format, it selects `sof-hda-generic-2ch`. If an automatically selected 1- or 4-channel topology is missing, it retries the 2-channel topology. The detected format is not proof of the physical microphone count or of working capture; the 1- and 4-channel paths have not been verified on hardware. Check the matching SOF topology documentation and use an explicit override when needed.
+### Automatic DMIC Topology Selection
+
+See [DMIC topology selection and fallback](DESCRIPTION.md) for channel detection, log messages, and manual overrides.
 
 ### Example of the Firmware Install
 

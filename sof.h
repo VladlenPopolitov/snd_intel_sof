@@ -276,6 +276,7 @@ struct sof_softc {
 	struct sof_fw_blob	fw_blob;
 	struct sof_fw_blob	tplg_blob;
 	uint8_t			nhlt_dmic_channels;
+	uint8_t			nhlt_dmic_mask;
 	uint32_t		ipc_inbox_off;
 	uint32_t		ipc_outbox_off;
 	uint32_t		ipc_debug_off;
