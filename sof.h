@@ -469,7 +469,8 @@ int	sof_prepare_ipc4_playback_link(struct sof_softc *sc);
 int	sof_start_ipc4_playback_link(struct sof_softc *sc);
 int	sof_dsp_ipc4_capture_prepare(struct sof_softc *sc);
 int	sof_dsp_ipc4_capture_start_hosts(struct sof_softc *sc);
-int	sof_dsp_ipc4_capture_start_hda_link(struct sof_softc *sc);
+int	sof_start_ipc4_hda_capture(struct sof_softc *sc);
+void	sof_stop_ipc4_hda_capture(struct sof_softc *sc);
 void	sof_dsp_ipc4_capture_stop(struct sof_softc *sc);
 
 #endif /* _SND_SOF_H_ */

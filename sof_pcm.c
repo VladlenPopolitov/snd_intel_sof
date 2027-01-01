@@ -229,14 +229,19 @@ sof_pcm_poll(void *arg)
 	sof_pcm_capture_update(ch);
 
 	if (sof_debug >= 2 && ++ch->poll_ticks % SOF_PCM_POLL_HZ == 0) {
-		SOF_TRACE(ch->sc, "capture progress: base=%u raw=%u LPIB=%u SD_CTL=0x%x SD_STS=0x%x SPIBCTL=0x%x SPIB0=0x%x IRQs=%u INTSTS=0x%x\n",
+		SOF_TRACE(ch->sc, "capture progress: source=%s base=%u raw=%u "
+		    "SD0_LPIB=%u SD1_LPIB=%u HDA_LLP=%u SD0_CTL=0x%x "
+		    "SD1_CTL=0x%x SD0_STS=0x%x SD1_STS=0x%x IRQs=%u INTSTS=0x%x\n",
+		    ch->rec_use_hda ? "headset" : "DMIC",
 		    ch->base_pos, sof_dsp_capture_rawpos(ch->sc),
 		    sof_hda_read4(ch->sc, SOF_HDA_SD0_BASE + SOF_HDA_SD_LPIB),
+		    sof_hda_read4(ch->sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_LPIB),
+		    ch->sc->ipc4_capture_link_off != 0 ?
+		    sof_hda_read4(ch->sc, ch->sc->ipc4_capture_link_off + 8) : 0,
 		    sof_hda_read4(ch->sc, SOF_HDA_SD0_BASE + SOF_HDA_SD_CTL),
-		    bus_read_1(ch->sc->hda_res,
-		    SOF_HDA_SD0_BASE + SOF_HDA_SD_STS),
-		    sof_hda_read4(ch->sc, SOF_HDA_SPIBCTL),
-		    sof_hda_read4(ch->sc, SOF_HDA_SPIB(0)),
+		    sof_hda_read4(ch->sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL),
+		    bus_read_1(ch->sc->hda_res, SOF_HDA_SD0_BASE + SOF_HDA_SD_STS),
+		    bus_read_1(ch->sc->hda_res, SOF_HDA_SD1_BASE + SOF_HDA_SD_STS),
 		    ch->sc->hda_irq_count,
 		    sof_hda_read4(ch->sc, SOF_HDA_INTSTS));
 	}

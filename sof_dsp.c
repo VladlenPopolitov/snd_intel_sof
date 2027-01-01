@@ -2685,7 +2685,7 @@ sof_dsp_ipc4_capture_start_hosts(struct sof_softc *sc)
 }
 
 int
-sof_dsp_ipc4_capture_start_hda_link(struct sof_softc *sc)
+sof_start_ipc4_hda_capture(struct sof_softc *sc)
 {
 	uint32_t ctl;
 	int error;
@@ -2697,16 +2697,23 @@ sof_dsp_ipc4_capture_start_hda_link(struct sof_softc *sc)
 	    ctl | SOF_HDA_SD_CTL_RUN);
 	error = sof_wait_bits(sc->hda_res, sc->ipc4_capture_link_off,
 	    SOF_HDA_SD_CTL_RUN, SOF_HDA_SD_CTL_RUN, SOF_TIMEOUT_SHORT_US);
-	if (error != 0)
-		return (error);
-	return (0);
+	SOF_INFO(sc, "IPC4 HDA capture SD1 LPIB=%u PPLC=0x%zx CTL=0x%08x "
+	    "FMT=0x%04x LLP=%u error=%d\n",
+	    sof_hda_read4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_LPIB),
+	    sc->ipc4_capture_link_off,
+	    sof_hda_read4(sc, sc->ipc4_capture_link_off),
+	    bus_read_2(sc->hda_res, sc->ipc4_capture_link_off + 4),
+	    sof_hda_read4(sc, sc->ipc4_capture_link_off + 8), error);
+	return (error);
 }
 
 void
-sof_dsp_ipc4_capture_stop(struct sof_softc *sc)
+sof_stop_ipc4_hda_capture(struct sof_softc *sc)
 {
-	uint32_t ctl, mask;
+	uint32_t ctl;
 
+	if (sc->hda_res == NULL)
+		return;
 	if (sc->ipc4_capture_link_off != 0) {
 		ctl = sof_hda_read4(sc, sc->ipc4_capture_link_off);
 		sof_hda_write4(sc, sc->ipc4_capture_link_off,
@@ -2714,10 +2721,18 @@ sof_dsp_ipc4_capture_stop(struct sof_softc *sc)
 		(void)sof_wait_bits(sc->hda_res, sc->ipc4_capture_link_off,
 		    SOF_HDA_SD_CTL_RUN, 0, SOF_TIMEOUT_SHORT_US);
 	}
+	sof_stop_stream(sc, SOF_HDA_SD1_BASE);
+}
+
+void
+sof_dsp_ipc4_capture_stop(struct sof_softc *sc)
+{
+	uint32_t ctl, mask;
+
 	if (sc->hda_res != NULL) {
 		sof_stop_stream(sc, SOF_HDA_SD0_BASE);
-		sof_stop_stream(sc, SOF_HDA_SD1_BASE);
 	}
+	sof_stop_ipc4_hda_capture(sc);
 	if (sc->ipc4_capture_dma_prepared) {
 		mask = SOF_HDA_SD_STREAM_BIT(0) | SOF_HDA_SD_STREAM_BIT(1) |
 		    SOF_HDA_SD_STREAM_BIT(SOF_HDA_CAPTURE_LINK_INDEX);

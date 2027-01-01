@@ -1592,9 +1592,10 @@ sof_ipc4_instantiate_capture(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 	    SOF_IPC4_PIPELINE_RUNNING)) != 0 ||
 	    (error = sof_ipc4_set_pipeline_state(sc, p4,
 	    SOF_IPC4_PIPELINE_RUNNING)) != 0 ||
-	    (error = sof_dsp_ipc4_capture_start_hda_link(sc)) != 0 ||
 	    (error = sof_ipc4_set_pipeline_state(sc, p3,
 	    SOF_IPC4_PIPELINE_RUNNING)) != 0)
+		goto fail;
+	if ((error = sof_start_ipc4_hda_capture(sc)) != 0)
 		goto fail;
 	sc->dmic_channels = sc->nhlt_dmic_channels;
 	sc->dmic_fifo_fs = SOF_DEFAULT_SAMPLE_RATE;
@@ -1610,15 +1611,19 @@ sof_ipc4_instantiate_capture(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 	llp_first = ((uint64_t)sof_hda_read4(sc,
 	    sc->ipc4_capture_link_off + 12) << 32) |
 	    sof_hda_read4(sc, sc->ipc4_capture_link_off + 8);
-	DELAY(10000);
+	DELAY(100000);
 	dmic_second = sof_hda_read4(sc, SOF_HDA_SD0_BASE + SOF_HDA_SD_LPIB);
 	hda_second = sof_hda_read4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_LPIB);
 	llp_second = ((uint64_t)sof_hda_read4(sc,
 	    sc->ipc4_capture_link_off + 12) << 32) |
 	    sof_hda_read4(sc, sc->ipc4_capture_link_off + 8);
 	SOF_INFO(sc, "IPC4 capture progress SD0 LPIB=%u->%u SD1 LPIB=%u->%u "
-	    "PPLC=0x%zx LLP=%ju->%ju\n", dmic_first, dmic_second,
-	    hda_first, hda_second, sc->ipc4_capture_link_off,
+	    "SD1_CTL=0x%08x STS=0x%02x PPLC=0x%zx CTL=0x%08x "
+	    "LLP=%ju->%ju\n", dmic_first, dmic_second, hda_first, hda_second,
+	    sof_hda_read4(sc, SOF_HDA_SD1_BASE + SOF_HDA_SD_CTL),
+	    bus_read_1(sc->hda_res, SOF_HDA_SD1_BASE + SOF_HDA_SD_STS),
+	    sc->ipc4_capture_link_off,
+	    sof_hda_read4(sc, sc->ipc4_capture_link_off),
 	    (uintmax_t)llp_first, (uintmax_t)llp_second);
 	SOF_INFO(sc, "IPC4 capture started: DMIC pipelines 12+11, HDA pipelines 4+3\n");
 	return (0);
