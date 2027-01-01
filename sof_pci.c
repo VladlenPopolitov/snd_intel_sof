@@ -5,6 +5,7 @@
  */
 
 #include "sof.h"
+#include "sof_ipc4.h"
 #include <sys/sysctl.h>
 
 int sof_debug = 0;
@@ -217,6 +218,10 @@ sof_intr(void *arg)
 	uint32_t status;
 	uint8_t stream_status, rirbsts;
 
+	if (sc->ipc_version == SOF_IPC_V4 &&
+	    atomic_load_acq_int(&sc->ipc4_irq_armed) != 0) {
+		sof_ipc4_intr(sc, true);
+	}
 	mtx_lock(&sc->mtx);
 	if (sc->suspended) {
 		mtx_unlock(&sc->mtx);
@@ -279,7 +284,7 @@ sof_attach(device_t dev)
 		sc->ipc_ops = &sof_ipc3_ops;
 	} else if (strcmp(sof_ipc_mode, "ipc4") == 0) {
 		sc->ipc_version = SOF_IPC_V4;
-		sc->ipc_ops = NULL;
+		sc->ipc_ops = &sof_ipc4_ops;
 	} else {
 		device_printf(dev, "invalid hw.snd_intel_sof.ipc '%s' (expected auto, ipc3, or ipc4)\n",
 		    sof_ipc_mode);
@@ -289,6 +294,7 @@ sof_attach(device_t dev)
 	    (unsigned)sc->ipc_version, sof_ipc_mode);
 	mtx_init(&sc->mtx, device_get_nameunit(dev), "snd_sof", MTX_DEF);
 	mtx_init(&sc->ipc_mtx, "sof ipc", NULL, MTX_DEF);
+	cv_init(&sc->ipc4_cv, "sofipc4");
 	cv_init(&sc->quiesce_cv, "sofquiesce");
 	sc->saved_vol_left = 75;
 	sc->saved_vol_right = 75;
@@ -351,6 +357,11 @@ sof_attach(device_t dev)
 	else
 		(void)sof_hda_codec_probe(sc);
 	sof_dsp_hda_capture_diagnostic(sc);
+	if (sc->ipc_version == SOF_IPC_V4) {
+		sysctl_ctx_init(&sc->headset_sysctl_ctx);
+		device_printf(dev, "IPC4 diagnostic mode attached; PCM is not implemented\n");
+		return (0);
+	}
 
 	err = sof_pcm_attach(sc);
 	if (err != 0) {
@@ -380,6 +391,7 @@ sof_attach(device_t dev)
 fail:
 	sof_free_resources(sc);
 	cv_destroy(&sc->quiesce_cv);
+	cv_destroy(&sc->ipc4_cv);
 	mtx_destroy(&sc->ipc_mtx);
 	mtx_destroy(&sc->mtx);
 	return (err);
@@ -406,6 +418,7 @@ sof_detach(device_t dev)
 	sof_dsp_fini(sc);
 	sof_free_resources(sc);
 	cv_destroy(&sc->quiesce_cv);
+	cv_destroy(&sc->ipc4_cv);
 	mtx_destroy(&sc->ipc_mtx);
 	mtx_destroy(&sc->mtx);
 
@@ -418,6 +431,8 @@ sof_suspend(device_t dev)
 	struct sof_softc *sc = device_get_softc(dev);
 	int err;
 
+	if (sc->ipc_version == SOF_IPC_V4)
+		return (EOPNOTSUPP);
 	err = sof_pcm_suspend(sc);
 	if (err == 0)
 		err = sof_dsp_suspend(sc);

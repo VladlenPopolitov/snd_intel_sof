@@ -5,6 +5,7 @@
  */
 
 #include "sof.h"
+#include "sof_ipc4.h"
 #include <sys/fcntl.h>
 #include <sys/namei.h>
 #include <sys/proc.h>
@@ -778,6 +779,8 @@ sof_boot_cavs_dsp(struct sof_softc *sc, size_t cpd_off, size_t payload_len)
 	    v | SOF_HDA_SD_CTL_RUN);
 
 	v = sof_dsp_read4(sc, SOF_DSP_ADSPCS);
+	if (sc->ipc_version == SOF_IPC_V4)
+		sc->ipc4_core_powered = true;
 	sof_dsp_write4(sc, SOF_DSP_ADSPCS,
 	    v | SOF_DSP_ADSPCS_SPA(0) | SOF_DSP_ADSPCS_CSTALL(0) |
 	    SOF_DSP_ADSPCS_CRST(0));
@@ -845,6 +848,27 @@ sof_boot_cavs_dsp(struct sof_softc *sc, size_t cpd_off, size_t payload_len)
 	sof_stop_stream(sc, SOF_HDA_SD7_BASE);
 	sof_stop_stream(sc, SOF_HDA_SD0_BASE);
 	sof_hda_write4(sc, SOF_HDA_SPIBCTL, 0);
+
+	if (sc->ipc_version == SOF_IPC_V4) {
+		sc->ipc_inbox_off = 0xa0000;
+		sc->ipc_outbox_off = 0x81000;
+		atomic_store_rel_int(&sc->ipc4_irq_armed, 1);
+		sof_hda_write4(sc, SOF_HDA_PPCTL,
+		    sof_hda_read4(sc, SOF_HDA_PPCTL) | (1U << 31));
+		sof_hda_write4(sc, SOF_HDA_INTCTL,
+		    sof_hda_read4(sc, SOF_HDA_INTCTL) | SOF_HDA_INTCTL_GIE);
+		sof_dsp_write4(sc, SOF_IPC4_HIPCCTL,
+		    sof_dsp_read4(sc, SOF_IPC4_HIPCCTL) | SOF_IPC4_IRQ_BITS);
+		sof_dsp_write4(sc, SOF_IPC4_ADSPIC,
+		    sof_dsp_read4(sc, SOF_IPC4_ADSPIC) | 1U);
+		err = sof_ipc4_wait_ready(sc);
+		if (err != 0) {
+			device_printf(sc->dev, "IPC4 FW_READY timed out or failed: %d\n", err);
+			return (err);
+		}
+		device_printf(sc->dev, "IPC4 FW_READY received\n");
+		return (0);
+	}
 
 	err = sof_wait_bits(sc->dsp_res, SOF_DSP_HIPCTDR,
 	    SOF_DSP_IPC_BUSY, SOF_DSP_IPC_BUSY, SOF_TIMEOUT_FW_READY_US);
@@ -2057,11 +2081,6 @@ sof_dsp_init(struct sof_softc *sc, const char *fw_override,
 		device_printf(sc->dev, "firmware '%s' load failed: %d\n", fw_name, err);
 		return (err);
 	}
-	if (sc->ipc_version == SOF_IPC_V4) {
-		device_printf(sc->dev, "IPC4 firmware found, but IPC4 is not implemented\n");
-		sof_release_blob(&sc->fw_blob);
-		return (EOPNOTSUPP);
-	}
 	cpd_off = sof_find_cpd_offset(sc->fw_blob.data, sc->fw_blob.size);
 	payload_len = sc->fw_blob.size - cpd_off;
 	SOF_INFO(sc, "loaded firmware '%s' (%zu bytes, cpd_off=0x%zx, payload=%zu bytes)\n",
@@ -2103,6 +2122,8 @@ sof_dsp_init(struct sof_softc *sc, const char *fw_override,
 		device_printf(sc->dev, "topology setup failed: %d\n", err);
 		goto fail;
 	}
+	if (sc->ipc_version == SOF_IPC_V4)
+		return (0);
 
 	err = sof_start_cyclic_capture(sc);
 	if (err != 0)
@@ -2216,14 +2237,36 @@ sof_dsp_fini(struct sof_softc *sc)
 	if (sc->ipc_ops != NULL)
 		sc->ipc_ops->tplg_fini(sc);
 
-	if (sc->dsp_res != NULL && sc->dsp_ready) {
+	mtx_lock(&sc->ipc_mtx);
+	atomic_store_rel_int(&sc->ipc4_irq_armed, 0);
+	if (sc->ipc_version == SOF_IPC_V4 && sc->dsp_res != NULL &&
+	    sc->ipc4_core_powered) {
+		sof_dsp_write4(sc, SOF_IPC4_ADSPIC,
+		    sof_dsp_read4(sc, SOF_IPC4_ADSPIC) & ~1U);
+		sof_dsp_write4(sc, SOF_IPC4_HIPCCTL,
+		    sof_dsp_read4(sc, SOF_IPC4_HIPCCTL) & ~SOF_IPC4_IRQ_BITS);
+		sof_hda_write4(sc, SOF_HDA_PPCTL,
+		    sof_hda_read4(sc, SOF_HDA_PPCTL) & ~(1U << 31));
+	}
+	mtx_unlock(&sc->ipc_mtx);
+	if (sc->dsp_res != NULL && (sc->dsp_ready || sc->ipc4_core_powered)) {
 		v = sof_dsp_read4(sc, SOF_DSP_ADSPCS);
 		if (v != UINT32_MAX) {
 			sof_dsp_write4(sc, SOF_DSP_ADSPCS,
 			    (v | SOF_DSP_ADSPCS_CSTALL(0) |
 			    SOF_DSP_ADSPCS_CRST(0)) & ~SOF_DSP_ADSPCS_SPA(0));
+			if (sc->ipc4_core_powered && sof_wait_bits(sc->dsp_res,
+			    SOF_DSP_ADSPCS, SOF_DSP_ADSPCS_CPA(0), 0,
+			    SOF_TIMEOUT_SHORT_US) != 0) {
+				device_printf(sc->dev, "IPC4 DSP power-down timed out; disabling bus mastering\n");
+				pci_disable_busmaster(sc->dev);
+			}
+		} else if (sc->ipc4_core_powered) {
+			device_printf(sc->dev, "IPC4 DSP control unavailable; disabling bus mastering\n");
+			pci_disable_busmaster(sc->dev);
 		}
 	}
+	sc->ipc4_core_powered = false;
 
 	sof_playback_dma_free(sc);
 	sof_hda_capture_dma_free(sc);
