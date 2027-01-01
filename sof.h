@@ -37,9 +37,24 @@
 #include <ipc/stream.h>
 #include <ipc/dai.h>
 
-#define SND_INTEL_SOF_VERSION	"0.1.5"
+#define SND_INTEL_SOF_VERSION	"0.2.0"
 
 extern int sof_debug;
+extern int sof_codec_quirks;
+
+enum sof_codec_quirk_stage {
+	SOF_CODEC_QUIRK_PROBE,
+	SOF_CODEC_QUIRK_JACK_UPDATE,
+	SOF_CODEC_QUIRK_RESUME
+};
+
+struct sof_softc;
+struct sof_codec_quirk {
+	uint32_t codec_id;
+	uint32_t subsys_id;
+	const char *name;
+	int (*apply)(struct sof_softc *, enum sof_codec_quirk_stage, bool);
+};
 
 #define SOF_INFO(sc, ...) do { \
 	if (bootverbose || sof_debug >= 1) \
@@ -67,6 +82,11 @@ extern int sof_debug;
 #define PCI_DEVICE_INTEL_ADL_N		0x54c8	/* 12th Gen Alder Lake-N */
 #define PCI_DEVICE_INTEL_RPL_P		0x51ca	/* 13th Gen Raptor Lake-P */
 #define PCI_DEVICE_INTEL_RPL_S		0x7a50	/* 13th/14th Gen Raptor Lake-S */
+#define PCI_DEVICE_INTEL_MTL		0x7e28	/* Meteor Lake, ACE 1.0 */
+#define PCI_DEVICE_INTEL_ARL_S		0x7728	/* Arrow Lake-S, ACE 1.0 */
+#define PCI_DEVICE_INTEL_ARL		0xae28	/* Arrow Lake, community-reported ID */
+#define PCI_DEVICE_INTEL_LNL		0xa828	/* Lunar Lake, ACE 2.0 */
+#define PCI_DEVICE_INTEL_PTL		0xe428	/* Panther Lake, ACE 3.0 */
 
 /* PCI BARs & Power/Clock Config Registers */
 #define SOF_HDA_BAR			PCIR_BAR(0)
@@ -153,8 +173,23 @@ struct sof_bdl_entry {
 	uint32_t	ioc;
 } __packed;
 
+enum sof_dsp_gen {
+	SOF_GEN_CAVS = 0,
+	SOF_GEN_ACE1,
+	SOF_GEN_ACE2,
+	SOF_GEN_ACE3
+};
+
+enum sof_ipc_version {
+	SOF_IPC_AUTO = 0,
+	SOF_IPC_V3 = 3,
+	SOF_IPC_V4 = 4
+};
+
 struct sof_chip_info {
 	uint16_t	device_id;
+	enum sof_dsp_gen	generation;
+	enum sof_ipc_version	default_ipc;
 	const char	*desc;
 	const char	*default_fw;
 	const char	*default_tplg;
@@ -205,8 +240,10 @@ struct sof_hda_codec {
 	uint8_t		mic_pin;
 	uint8_t		mic_mixer;
 	uint8_t		mic_adc;
+	uint8_t		mic_adc_zero_step;
 	uint8_t		mic_adc_max_step;
 	uint32_t	mic_codec_id;
+	uint32_t	mic_subsys_id;
 	uint32_t	mic_coefficient;
 	int		headset_mic_mode;
 	bool		jack_pending;
@@ -226,12 +263,6 @@ struct sof_hda_codec {
 
 struct sof_pcm_chan;
 struct sof_softc;
-
-enum sof_ipc_version {
-	SOF_IPC_AUTO = 0,
-	SOF_IPC_V3 = 3,
-	SOF_IPC_V4 = 4
-};
 
 struct sof_ipc_ops {
 	int (*tplg_init)(struct sof_softc *sc);
@@ -274,6 +305,7 @@ struct sof_softc {
 	struct cv		quiesce_cv;
 	struct sof_pcm_chan	*play_chan;
 	struct sof_pcm_chan	*rec_chan;
+	bool			capture_muted;
 	unsigned int		active_ops;
 	bool			suspended;
 	bool			quiescing;
@@ -455,6 +487,8 @@ void	sof_hda_codec_fini(struct sof_softc *sc);
 int	sof_hda_codec_verb(struct sof_softc *sc, uint8_t codec_addr,
 	    uint8_t nid, uint16_t verb, uint8_t payload, uint32_t *response);
 int	sof_hda_codec_probe(struct sof_softc *sc);
+int	sof_codec_quirk_run(struct sof_softc *sc, enum sof_codec_quirk_stage stage,
+	    bool plugged);
 int	sof_hda_codec_set_headset_mode(struct sof_softc *sc, int mode);
 void	sof_hda_codec_set_mic_gain(struct sof_softc *sc, unsigned left,
 	    unsigned right);

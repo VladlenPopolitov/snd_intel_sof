@@ -23,6 +23,7 @@ harness = r"""
 #include <string.h>
 #include <errno.h>
 #define BIT(value) (1U << (value))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
 #include <ipc/header.h>
 #include <ipc/topology.h>
 #include <ipc/stream.h>
@@ -41,6 +42,7 @@ harness = r"""
 #define SND_SOC_TPLG_DAPM_BUFFER 16
 #define SND_SOC_TPLG_DAPM_EFFECT 18
 #define SOF_DBG(...) ((void)0)
+#define SOF_INFO(...) ((void)0)
 #define device_printf(...) ((void)0)
 struct sof_softc {
     uint32_t hda_cap_ids[16];

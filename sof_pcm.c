@@ -132,8 +132,11 @@ sof_pcm_capture_update(struct sof_pcm_chan *ch)
 	while (remaining != 0) {
 		chunk = MIN(remaining, SOF_DMA_AUDIO_SIZE - ch->rec_source_pos);
 		chunk = MIN(chunk, SOF_DMA_AUDIO_SIZE - ch->rec_write_pos);
-		memcpy(ch->rec_buffer + ch->rec_write_pos,
-		    source + ch->rec_source_pos, chunk);
+		if (sc->capture_muted)
+			memset(ch->rec_buffer + ch->rec_write_pos, 0, chunk);
+		else
+			memcpy(ch->rec_buffer + ch->rec_write_pos,
+			    source + ch->rec_source_pos, chunk);
 		ch->rec_source_pos = (ch->rec_source_pos + chunk) % SOF_DMA_AUDIO_SIZE;
 		ch->rec_write_pos = (ch->rec_write_pos + chunk) % SOF_DMA_AUDIO_SIZE;
 		remaining -= chunk;
@@ -462,6 +465,7 @@ sof_chan_trigger(kobj_t obj, void *data, int go)
 		}
 		if (!ch->running) {
 			mtx_lock(&sc->mtx);
+			memset(ch->rec_buffer, 0, SOF_DMA_AUDIO_SIZE);
 			ch->rec_use_hda = sof_pcm_want_hda(ch);
 			ch->rec_source_pos = sof_pcm_source_pos(ch, ch->rec_use_hda);
 			ch->rec_write_pos = 0;
@@ -681,9 +685,15 @@ sof_mixer_set(struct snd_mixer *m, unsigned dev, unsigned left, unsigned right)
 		left = MIN(left, 100U);
 		right = MIN(right, 100U);
 		mtx_lock(&sc->mtx);
+		if (left == 0 && right == 0) {
+			sc->capture_muted = true;
+			if (sc->rec_chan != NULL && sc->rec_chan->rec_buffer != NULL)
+				memset(sc->rec_chan->rec_buffer, 0, SOF_DMA_AUDIO_SIZE);
+		}
 		if (sc->suspended || sc->quiescing) {
 			sc->saved_mic_left = left;
 			sc->saved_mic_right = right;
+			sc->capture_muted = left == 0 && right == 0;
 			mtx_unlock(&sc->mtx);
 			return (left | (right << 8));
 		}
@@ -696,6 +706,7 @@ sof_mixer_set(struct snd_mixer *m, unsigned dev, unsigned left, unsigned right)
 			mtx_lock(&sc->mtx);
 			sc->saved_mic_left = left;
 			sc->saved_mic_right = right;
+			sc->capture_muted = left == 0 && right == 0;
 			mtx_unlock(&sc->mtx);
 		}
 		sof_pcm_op_exit(sc);

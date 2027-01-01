@@ -27,13 +27,13 @@ Download an official [sof-bin release](https://github.com/thesofproject/sof-bin/
 | **Ice Lake** | `8086:34c8` | `v2.2.x/sof-v2.2/intel-signed/sof-icl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | `8086:34c8` in PCI table; untested  |
 | **Jasper Lake** | `8086:4dc8` | `v2.2.x/sof-v2.2/intel-signed/sof-jsl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | IPC3 | `8086:4dc8` in PCI table; untested  |
 | **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | **Tiger Lake-LP `8086:a0c8` tested & verified** |
-| **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `2.12.x/sof-ipc4-v2.12/tgl/intel-signed/sof-tgl.ri` | `v2.12.x/sof-ipc4-tplg-v2.12/sof-hda-generic-2ch.tplg` | **IPC4** | **Tiger Lake-LP `8086:a0c8` in development** |
+| **Tiger Lake** | `8086:a0c8` (`LP`), `8086:43c8` (`H`) | `2.12.x/sof-ipc4-v2.12/tgl/intel-signed/sof-tgl.ri` | `v2.12.x/sof-ipc4-tplg-v2.12/sof-hda-generic-2ch.tplg` | **IPC4** | **Tiger Lake-LP `8086:a0c8`: playback, DMIC capture, and headset mic switching verified** |
 | **Alder Lake** | `8086:51c8`, `8086:51cc`, `8086:54c8` | `v2.2.x/sof-v2.2/intel-signed/sof-adl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51c8` in PCI table; untested |
 | **Raptor Lake** | `8086:51ca`, `8086:7a50` | `v2.2.x/sof-v2.2/intel-signed/sof-rpl.ri` | `v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg` | **IPC3** *(IPC4 also exists)* | `8086:51ca` in PCI table; untested |
-| **Meteor Lake** | `8086:7e28` | `v2.15.x/sof-ipc4-v2.15/mtl/intel-signed/sof-mtl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
-| **Arrow Lake** | `8086:7728`, `8086:ae28` | `v2.15.x/sof-ipc4-v2.15/arl/intel-signed/sof-arl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
-| **Lunar Lake** | `8086:a828` | `v2.15.x/sof-ipc4-v2.15/lnl/intel-signed/sof-lnl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
-| **Panther Lake** | `8086:e428` | `v2.15.x/sof-ipc4-v2.15/ptl/intel-signed/sof-ptl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4 only** | Unsupported (`v1.0.0` roadmap) |
+| **Meteor Lake** | `8086:7e28` | `v2.15.x/sof-ipc4-v2.15/mtl/intel-signed/sof-mtl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4** | ID recognized; `auto` selects IPC4; attach declined pending ACE boot/IPC implementation and hardware validation |
+| **Arrow Lake-S / Arrow Lake** | `8086:7728`, `8086:ae28` | `v2.15.x/sof-ipc4-v2.15/arl/intel-signed/sof-arl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4** | `7728` maps to Arrow Lake-S; `ae28` is unverified upstream; ACE attach declined pending implementation |
+| **Lunar Lake** | `8086:a828` | `v2.15.x/sof-ipc4-v2.15/lnl/intel-signed/sof-lnl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4** | ID recognized; `auto` selects IPC4; attach declined pending ACE boot/IPC implementation and hardware validation |
+| **Panther Lake** | `8086:e428` | `v2.15.x/sof-ipc4-v2.15/ptl/intel-signed/sof-ptl.ri` | `v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-2ch.tplg` | **IPC4** | ID recognized; `auto` selects IPC4; attach declined pending ACE boot/IPC implementation and hardware validation |
 
 
 ### Topology description
@@ -56,7 +56,7 @@ See [DMIC topology selection and fallback](DMIC_TOPOLOGY.md) for channel detecti
 
 ### Example of the Firmware Install
 
-These are examples found in a local sof-bin checkout, not a complete upstream compatibility list or minimum-version guarantee. IPC3 supports the HDA/DMIC topology; IPC4 playback is experimental and currently limited to the instantiated HDA playback graph. A firmware filename alone does not establish hardware support; use upstream release notes and the platform's matching topology.
+These are examples found in a local sof-bin checkout, not a complete upstream compatibility list or minimum-version guarantee. IPC4 playback, DMIC capture, and headset microphone switching are verified only on Tiger Lake-LP in this driver; other platforms and topologies need separate validation. A firmware filename alone does not establish hardware support; use upstream release notes and the platform's matching topology.
 
 For the tested Tiger Lake setup, clone the pinned firmware release and copy the matching IPC3 inputs:
 
@@ -72,7 +72,7 @@ make
 
 If the destination files already exist, compare them before replacing them. The driver first requests the base name through firmware(9); for IPC3 raw files it then checks `/boot/firmware/ipc3/`, `/boot/firmware/`, and `/boot/firmware/intel/sof/` (or `sof-tplg/` for topology). Raw files must be regular files between 1 byte and 16 MiB. Tunable overrides are simple base names without paths or extensions.
 
-The read-only `hw.snd_intel_sof.ipc` setting is a loader tunable: `auto` (the default) selects IPC3 on supported controllers, and `ipc3` explicitly selects IPC3. `ipc4` is reserved for development: it checks firmware(9), then `/boot/firmware/ipc4/` and `/boot/firmware/intel/sof-ipc4/` (or `sof-ipc4-tplg/`), boots firmware and queries its configuration. IPC4 exposes experimental playback only; capture, capture gain and device suspend are not implemented. Firmware(9) registration names are shared between protocols; a registered image still takes precedence over raw files. Change the setting before loading the module.
+The read-only `hw.snd_intel_sof.ipc` loader tunable accepts `auto`, `ipc3`, or `ipc4`. `auto` uses per-chip defaults (IPC3 on cAVS and IPC4 on ACE descriptors); explicit settings override protocol selection. On Tiger Lake-LP, IPC4 playback, DMIC capture, and 3.5 mm headset microphone switching have been verified. IPC4 files are searched under `/boot/firmware/ipc4/` and the nested IPC4 firmware/topology directories after firmware(9). ACE PCI IDs currently carry IPC4 defaults but probe deliberately declines them because ACE-specific power sequencing, ROM boot, and IPC transport are not implemented. Use the platform's normal HDA driver on ACE hardware. Firmware(9) registrations take precedence over raw files. Change the setting before loading the module.
 
 To override automatic topology selection or the default firmware filename, specify the base name without directory paths or extensions before loading the driver:
 

@@ -2,9 +2,9 @@
 
 **Enables built-in digital microphones (DMIC), internal speakers, and 3.5 mm headset audio on supported Intel laptops running FreeBSD.**
 
-Current version: **0.1.5**
+Current version: **0.2.0**
 
-*An experimental FreeBSD kernel driver for Intel Sound Open Firmware (SOF) IPC3 audio controllers.* The development target is Tiger Lake-LP with an internal DMIC and ALC255/ALC287-family speaker/headphone paths. This is not a FreeBSD base driver or port.
+*An experimental FreeBSD kernel driver for Intel Sound Open Firmware (SOF) IPC3 and IPC4 audio controllers.* Tiger Lake-LP IPC4 playback, DMIC capture, and 3.5 mm headset microphone switching have been verified on `8086:a0c8`. This is not a FreeBSD base driver or port.
 
 Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snapshot (`__FreeBSD_version` 1600034). Runtime smoke and stress testing have been performed on FreeBSD 14.4/15.2-compatible local builds; 16-CURRENT remains build-only.
 
@@ -18,6 +18,10 @@ Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snap
 | `8086:a0c8`, `8086:43c8` | Intel Tiger Lake-LP/H, cAVS 2.5 | Tiger Lake-LP `8086:a0c8` playback, capture, and suspend/resume verified |
 | `8086:51c8`, `8086:51cc`, `8086:54c8` | Intel Alder Lake-P/M/N, cAVS 2.5 | ID support added; firmware/community validation required |
 | `8086:51ca`, `8086:7a50` | Intel Raptor Lake-P/S, cAVS 2.5 | ID support added; firmware/community validation required |
+| `8086:7e28` | Intel Meteor Lake, ACE 1.0 | IPC4 default; attach declined pending ACE boot/IPC implementation and hardware validation |
+| `8086:7728`, `8086:ae28` | Intel Arrow Lake-S / Arrow Lake | IPC4 default; `ae28` mapping unverified upstream; attach declined pending implementation |
+| `8086:a828` | Intel Lunar Lake, ACE 2.0 | IPC4 default; attach declined pending ACE boot/IPC implementation and hardware validation |
+| `8086:e428` | Intel Panther Lake, ACE 3.0 | IPC4 default; attach declined pending ACE boot/IPC implementation and hardware validation |
 
 ## Features
 
@@ -27,6 +31,7 @@ Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snap
 - Analog speaker and 3.5 mm headphone routing with unsolicited jack-sense switching. A supported TRRS headset microphone is selected automatically when detected; `hw.snd_intel_sof.headset_mic` can select automatic (`-1`), internal DMIC (`0`), or headset (`1`, when plugged in). Headset capture has been tested on ALC255; ALC287 and 3-pole versus 4-pole discrimination remain unverified. Headset capture requires 48 kHz stereo S32_LE PCM; other DMIC formats continue to use the internal microphone.
 - iDisplay auxiliary codec RIRB timeouts are isolated during probe/resume so an unpowered codec does not fail an otherwise usable primary route.
 - PCI device suspend/resume with firmware and codec reinitialization.
+- SOF IPC4 protocol support in `sof_ipc4.c`; verified on Tiger Lake-LP for playback, DMIC capture, and headset microphone switching. IPC4 files are loaded from `/boot/firmware/ipc4/`.
 - FreeBSD rc.d service for boot-time and runtime driver handoff.
 - Automated smoke and stress checks via `make test` and `make test-stress`.
 
@@ -37,9 +42,9 @@ Builds have been checked against FreeBSD 14.4, 15.2 and a 16-CURRENT source snap
 - **0.1.2:** Hardware DMIC PGA gain/mute, iDisplay RIRB resume resilience, expanded 11-ID cAVS 2.x IPC3 support, and post-mount persistent boot handoff.
 - **0.1.3:** Automatic NHLT DMIC channel detection and ordered missing-file fallback across advertised formats, with unconditional `dmesg` retry notices.
 - **0.1.4:** TRRS headset microphone capture, active capture source switching, and mirrored capture gain/mute on the tested ALC255 system.
-- **0.1.5 (current):** Installable rc.d service for boot-time and runtime driver handoff.
-- **0.2.0 (planned):** Whole-system ACPI S3 sleep/wake validation, iDisplay HDMI/DisplayPort audio, and further community hardware validation.
-- **1.0.0 (planned):** SOF IPC4 protocol support (`sof_ipc4`) and Intel ACE support for Meteor Lake and later platforms.
+- **0.1.5:** Installable rc.d service for boot-time and runtime driver handoff.
+- **0.2.0 (current):** IPC4 support on verified Tiger Lake-LP, per-chip default IPC selection, and ACE generation/PCI ID recognition. ACE attach remains disabled until its generation-specific power, ROM, and IPC transport is implemented and validated.
+- **0.3.0 (planned):** ACE boot/IPC implementation beginning with a hardware-validated Meteor Lake target, plus additional platform validation.
 
 ## Quick Start
 
@@ -60,6 +65,8 @@ cat /dev/sndstat
 ```
 
 Use `sudo service snd_intel_sof stop` to return the controller to `snd_hda`. The rc.conf variables `snd_intel_sof_fw`, `snd_intel_sof_tplg`, `snd_intel_sof_headset_mic`, and `snd_intel_sof_debug` are optional; see the [User Guide](docs/USER_GUIDE.md). Review firmware license and redistribution terms before installing.
+
+The loader tunable `hw.snd_intel_sof.ipc` accepts `auto`, `ipc3`, or `ipc4`; `auto` selects IPC3 for cAVS and IPC4 for ACE descriptors. IPC4 firmware and topology files are searched under `/boot/firmware/ipc4/`. Tiger Lake-LP IPC4 playback, DMIC capture, and 3.5 mm headset microphone switching are verified. ACE PCI IDs currently default to IPC4 but are declined at probe until ACE-specific power, ROM boot, and IPC transport support is implemented. Set `snd_intel_sof_ipc` in `rc.conf` to configure the loader tunable through the service.
 
 ## Documentation
 

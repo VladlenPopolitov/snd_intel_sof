@@ -42,7 +42,7 @@
 #define HDA_PCM_48K_24BIT_STEREO 0x0031
 #define HDA_PCM_48K_16BIT_STEREO 0x0011
 
-static int sof_hda_codec_walk(struct sof_softc *sc, uint8_t addr);
+static int sof_hda_codec_walk(struct sof_softc *sc, uint8_t addr, uint32_t subsystem);
 static int sof_hda_codec_route(struct sof_softc *sc, uint8_t addr,
 	uint8_t group, uint8_t speaker, unsigned int node_start,
 	unsigned int node_end, bool headphone);
@@ -350,7 +350,7 @@ sof_hda_codec_probe(struct sof_softc *sc)
 			SOF_DBG(sc,
 			    "HDA codec %d: identification incomplete: %d (continuing)\n",
 			    addr, err);
-		else if ((err = sof_hda_codec_walk(sc, addr)) != 0)
+		else if ((err = sof_hda_codec_walk(sc, addr, subsystem)) != 0)
 			SOF_DBG(sc,
 			    "HDA codec %d: widget walk failed: %d (continuing)\n",
 			    addr, err);
@@ -411,7 +411,7 @@ sof_codec_connection_index(struct sof_softc *sc, uint8_t addr, uint8_t nid,
 }
 
 static int
-sof_hda_codec_walk(struct sof_softc *sc, uint8_t addr)
+sof_hda_codec_walk(struct sof_softc *sc, uint8_t addr, uint32_t subsystem)
 {
 	uint32_t root, type, nodes, caps, pin_caps, config, length, entries, value, codec_id;
 	unsigned int group, group_end, nid, node_start, node_end, index, stride;
@@ -547,7 +547,12 @@ sof_hda_codec_walk(struct sof_softc *sc, uint8_t addr)
 
 			mtx_lock(&sc->codec.route_mtx);
 			sc->codec.mic_codec_id = codec_id;
-			err = sof_hda_codec_configure_mic(sc, addr, group, mic_index);
+			sc->codec.mic_subsys_id = subsystem;
+			sc->codec.mic_codec = addr;
+			err = sof_codec_quirk_run(sc, sc->suspended ?
+			    SOF_CODEC_QUIRK_RESUME : SOF_CODEC_QUIRK_PROBE, false);
+			if (err == 0)
+				err = sof_hda_codec_configure_mic(sc, addr, group, mic_index);
 			mtx_unlock(&sc->codec.route_mtx);
 			if (err != 0)
 				device_printf(sc->dev, "HDA codec %u: headset mic route unavailable: %d\n",
@@ -921,11 +926,63 @@ sof_codec_switch_pin(struct sof_softc *sc, uint8_t addr, uint8_t pin,
 	return (0);
 }
 
+static void
+sof_hda_codec_trace_mic(struct sof_softc *sc)
+{
+	struct sof_hda_codec *codec = &sc->codec;
+	uint32_t response, length;
+	unsigned int index, channel, nid;
+	int err;
+
+	if (sof_debug < 2)
+		return;
+	for (nid = 0x19; nid <= 0x1a; nid++) {
+		err = sof_hda_codec_verb(sc, codec->mic_codec, nid,
+		    HDA_GET_CONFIG_DEFAULT, 0, &response);
+		if (err == 0)
+			SOF_TRACE(sc, "HDA mic pin 0x%02x config=0x%08x\n", nid, response);
+		err = sof_hda_codec_verb(sc, codec->mic_codec, nid, 0xf07, 0, &response);
+		if (err == 0)
+			SOF_TRACE(sc, "HDA mic pin 0x%02x control=0x%02x\n", nid, response & 0xff);
+		for (channel = 0; channel < 2; channel++) {
+			err = sof_codec_verb16(sc, codec->mic_codec, nid, 0xb,
+			    channel == 0 ? 0x2000 : 0, &response);
+			if (err == 0)
+				SOF_TRACE(sc, "HDA mic pin 0x%02x amp channel=%u readback=0x%02x\n",
+				    nid, channel, response & 0xff);
+		}
+	}
+	for (nid = 0x22; nid <= 0x23; nid++) {
+		err = sof_hda_codec_verb(sc, codec->mic_codec, nid, HDA_GET_PARAMETER,
+		    HDA_PARAM_CONNECTION_LENGTH, &length);
+		if (err != 0)
+			continue;
+		for (index = 0; index < MIN(length & 0x7f, 16U); index++) {
+			for (channel = 0; channel < 2; channel++) {
+				err = sof_codec_verb16(sc, codec->mic_codec, nid, 0xb,
+				    (channel == 0 ? 0x2000 : 0) | index, &response);
+				if (err == 0)
+					SOF_TRACE(sc, "HDA mic mixer 0x%02x input=%u channel=%u readback=0x%02x\n",
+					    nid, index, channel, response & 0xff);
+			}
+		}
+	}
+	for (nid = 0x08; nid <= 0x09; nid++) {
+		for (channel = 0; channel < 2; channel++) {
+			err = sof_codec_verb16(sc, codec->mic_codec, nid, 0xb,
+			    channel == 0 ? 0x2000 : 0, &response);
+			if (err == 0)
+				SOF_TRACE(sc, "HDA mic ADC 0x%02x channel=%u readback=0x%02x\n",
+				    nid, channel, response & 0xff);
+		}
+	}
+}
+
 static int
 sof_hda_codec_update_jack(struct sof_softc *sc)
 {
 	struct sof_hda_codec *codec = &sc->codec;
-	uint32_t response, coef = 0;
+	uint32_t response;
 	bool plugged, mic_plugged, jack_changed;
 	int err;
 
@@ -946,42 +1003,30 @@ sof_hda_codec_update_jack(struct sof_softc *sc)
 	codec->hp_plugged = plugged;
 	codec->jack_known = true;
 	if (codec->mic_available) {
-		if ((!codec->mic_jack_known || jack_changed) &&
-		    codec->mic_codec_id == 0x10ec0255) {
-			err = sof_codec_verb16(sc, codec->mic_codec, 0x20, 0x5,
-			    0x45, &response);
-			if (err == 0)
-				err = sof_codec_verb16(sc, codec->mic_codec, 0x20, 0x4,
-				    plugged ? 0xd089 : 0x5089, &response);
-			if (err == 0 && plugged) {
-				DELAY(20000);
-				err = sof_codec_verb16(sc, codec->mic_codec, 0x20, 0x5,
-				    0x46, &response);
-				if (err == 0)
-					err = sof_codec_verb16(sc, codec->mic_codec, 0x20,
-					    0xc, 0, &coef);
-			}
+		if (!codec->mic_jack_known || jack_changed) {
+			codec->mic_auto_detected = false;
+			err = sof_codec_quirk_run(sc, SOF_CODEC_QUIRK_JACK_UPDATE, plugged);
 			if (err != 0) {
 				device_printf(sc->dev, "HDA codec %u: headset detection failed: %d\n",
 				    codec->mic_codec, err);
 				codec->mic_auto_detected = false;
+				atomic_store_rel_int(&codec->headset_mic_plugged, 0);
+				return (err);
 			} else {
-				codec->mic_coefficient = coef;
-				codec->mic_auto_detected = plugged && (coef & 0x30) == 0x30;
 				codec->mic_jack_known = true;
 			}
 		}
-		coef = codec->mic_coefficient;
 		mic_plugged = plugged && codec->mic_auto_detected;
 		if (plugged && codec->headset_mic_mode == 1)
 			mic_plugged = true;
 		if (codec->headset_mic_mode == 0)
 			mic_plugged = false;
 		if (atomic_load_acq_int(&codec->headset_mic_plugged) != mic_plugged)
-			SOF_INFO(sc, "HDA codec %u: headset mic %s (COEF 0x46=0x%04x)\n",
-			    codec->mic_codec, mic_plugged ? "plugged" : "unplugged",
-			    coef & 0xffff);
+			SOF_INFO(sc, "HDA codec %u: headset mic %s\n",
+			    codec->mic_codec, mic_plugged ? "plugged" : "unplugged");
 		atomic_store_rel_int(&codec->headset_mic_plugged, mic_plugged);
+		if (jack_changed && plugged)
+			sof_hda_codec_trace_mic(sc);
 	}
 	if (codec->hp_available && !plugged) {
 		err = sof_codec_switch_pin(sc, codec->hp_codec, codec->hp_pin,
@@ -1017,6 +1062,8 @@ sof_hda_codec_set_headset_mode(struct sof_softc *sc, int mode)
 	sc->active_ops++;
 	mtx_unlock(&sc->mtx);
 	mtx_lock(&sc->codec.route_mtx);
+	if (sc->codec.headset_mic_mode != mode)
+		sc->codec.mic_jack_known = false;
 	sc->codec.headset_mic_mode = mode;
 	err = sc->codec.mic_available ? sof_hda_codec_update_jack(sc) : 0;
 	mtx_unlock(&sc->codec.route_mtx);
@@ -1042,10 +1089,10 @@ sof_hda_codec_set_mic_gain(struct sof_softc *sc, unsigned left, unsigned right)
 	values[1] = MIN(right, 100U);
 	mtx_lock(&codec->route_mtx);
 	for (channel = 0; channel < 2; channel++) {
-		gain = (values[channel] * codec->mic_adc_max_step + 50) / 100;
+		gain = values[channel] == 0 ? 0x80 : codec->mic_adc_zero_step +
+		    ((values[channel] - 1) * (codec->mic_adc_max_step -
+		    codec->mic_adc_zero_step) + 49) / 99;
 		payload = 0x4000 | (channel == 0 ? 0x2000 : 0x1000) | gain;
-		if (values[channel] == 0)
-			payload |= 0x80;
 		err = sof_codec_verb16(sc, codec->mic_codec, codec->mic_adc,
 		    0x3, payload, &response);
 		if (err == 0)
@@ -1204,7 +1251,7 @@ sof_hda_codec_configure_mic(struct sof_softc *sc, uint8_t addr, uint8_t group,
 	struct sof_hda_codec *codec = &sc->codec;
 	uint32_t caps, pin_caps, amp_caps, response;
 	uint8_t nodes[] = { 0x08, 0x23, 0x19 };
-	unsigned int index, gain, channel;
+	unsigned int index, gain, channel, zero_step, max_step, step_cdb;
 	int err;
 
 	(void)group;
@@ -1223,6 +1270,17 @@ sof_hda_codec_configure_mic(struct sof_softc *sc, uint8_t addr, uint8_t group,
 	    HDA_PARAM_PIN_CAPS, &pin_caps);
 	if (err != 0 || (pin_caps & 0x20) == 0 || (pin_caps & 0x1000) == 0)
 		return (err != 0 ? err : ENOTSUP);
+	if (codec->mic_codec_id == 0x10ec0255) {
+		err = sof_hda_codec_verb(sc, addr, 0x19, HDA_GET_PARAMETER,
+		    HDA_PARAM_INPUT_AMP_CAPS, &amp_caps);
+		if (err != 0)
+			return (err);
+		gain = MIN(2U, (amp_caps >> 8) & 0x7f);
+		err = sof_codec_verb16(sc, addr, 0x19, 0x3, 0x7000 | gain,
+		    &response);
+		if (err != 0)
+			return (err);
+	}
 	err = sof_codec_verb16(sc, addr, 0x23, 0x3,
 	    0x7000 | (mic_index << 8), &response);
 	for (channel = 0; err == 0 && channel < 2; channel++) {
@@ -1236,7 +1294,10 @@ sof_hda_codec_configure_mic(struct sof_softc *sc, uint8_t addr, uint8_t group,
 		    HDA_PARAM_INPUT_AMP_CAPS, &amp_caps);
 	if (err != 0)
 		return (err);
-	gain = MIN(0x17U, (amp_caps >> 8) & 0x7f);
+	max_step = (amp_caps >> 8) & 0x7f;
+	zero_step = MIN(amp_caps & 0x7f, max_step);
+	step_cdb = (((amp_caps >> 16) & 0x7f) + 1U) * 25U;
+	gain = zero_step;
 	err = sof_codec_verb16(sc, addr, 0x08, 0x3, 0x7000 | gain, &response);
 	if (err == 0)
 		err = sof_codec_set8(sc, addr, 0x08, 0x706, 0xf06, 0x30, 0xff);
@@ -1254,7 +1315,8 @@ sof_hda_codec_configure_mic(struct sof_softc *sc, uint8_t addr, uint8_t group,
 	codec->mic_pin = 0x19;
 	codec->mic_mixer = 0x23;
 	codec->mic_adc = 0x08;
-	codec->mic_adc_max_step = (amp_caps >> 8) & 0x7f;
+	codec->mic_adc_zero_step = zero_step;
+	codec->mic_adc_max_step = MIN(max_step, zero_step + 2250U / step_cdb);
 	codec->mic_available = true;
 	SOF_INFO(sc, "HDA codec %u: headset mic pin=0x%02x ADC=0x%02x\n",
 	    addr, codec->mic_pin, codec->mic_adc);
@@ -1273,30 +1335,6 @@ sof_hda_codec_configure(struct sof_softc *sc, uint8_t addr, uint8_t group,
 	err = sof_codec_power_d0(sc, addr, group);
 	if (err != 0)
 		return (err);
-	err = sof_hda_codec_verb(sc, addr, 0, HDA_GET_PARAMETER, 0,
-	    &response);
-	if (err == 0 && (response & 0xffff) == 0x0255) {
-		err = sof_hda_codec_verb(sc, addr, 0x20, 0x500, 0x46,
-		    &response);
-		if (err == 0)
-			err = sof_hda_codec_verb(sc, addr, 0x20, 0xd00, 0,
-			    &response);
-		if (err == 0) {
-			uint16_t coeff = (uint16_t)(response | 0x3000);
-			err = sof_hda_codec_verb(sc, addr, 0x20,
-			    (uint16_t)(0xc00 | (coeff >> 8)), coeff & 0xff,
-			    &response);
-		}
-		if (err == 0)
-			err = sof_hda_codec_verb(sc, addr, 0x20, 0x500, 0x46,
-			    &response);
-		if (err == 0)
-			err = sof_hda_codec_verb(sc, addr, 0x20, 0xd00, 0,
-			    &response);
-		if (err == 0)
-			SOF_TRACE(sc, "HDA codec %u ALC255 coefficient 0x46 readback=0x%04x\n",
-			    addr, response & 0xffff);
-	}
 	for (nid = dac;; nid = parent[nid]) {
 		err = sof_hda_codec_verb(sc, addr, nid, HDA_GET_PARAMETER,
 		    HDA_PARAM_WIDGET_CAPS, &caps);

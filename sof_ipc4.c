@@ -15,6 +15,8 @@
 #define TPLG_WIDGET_SIZE	132U
 #define TPLG_ROUTE_SIZE		132U
 #define TPLG_CTL_HDR_SIZE	204U
+#define TPLG_SOF4_MAGIC		0x34464f53U
+#define TPLG_SOF_ABI_HDR_SIZE	32U
 
 #define WIDGET_MIXER		3U
 #define WIDGET_PGA		4U
@@ -57,6 +59,31 @@ sof_ipc4_base_config_request(uint32_t parameter, struct sof_ipc4_request *reques
 	envelope.extension.dat = message.extension.dat;
 	request->primary = envelope.primary.dat;
 	request->extension = envelope.extension.dat;
+	return (0);
+}
+
+int
+sof_ipc4_module_config_request(const struct sof_ipc4_module *module,
+    const struct sof_ipc4_module_config *config,
+    struct sof_ipc4_request *request)
+{
+	struct ipc4_module_large_config message;
+
+	if (module == NULL || config == NULL || request == NULL ||
+	    config->data == NULL || config->param_id > 0xff ||
+	    config->size > SOF_IPC4_MAILBOX_SIZE)
+		return (EINVAL);
+	memset(&message, 0, sizeof(message));
+	message.primary.r.module_id = module->module_id;
+	message.primary.r.instance_id = module->instance_id;
+	message.primary.r.type = SOF_IPC4_MOD_LARGE_CONFIG_SET;
+	message.primary.r.msg_tgt = SOF_IPC4_MESSAGE_TARGET_MODULE_MSG;
+	message.extension.r.large_param_id = config->param_id;
+	message.extension.r.init_block = 1;
+	message.extension.r.final_block = 1;
+	message.extension.r.data_off_size = config->size;
+	request->primary = message.primary.dat;
+	request->extension = message.extension.dat;
 	return (0);
 }
 
@@ -172,6 +199,7 @@ sof_ipc4_format_array(struct sof_ipc4_widget *w, const uint8_t *elem,
 		case 5: format.ch_cfg = value; break;
 		case 6: format.interleaving = value; break;
 		case 7: format.fmt_cfg = value; break;
+		case 9: format.pin_index = value; break;
 		}
 	}
 	if (output < 0 || seen != 0x3ffU || channels == 0 || channels > 8 ||
@@ -304,6 +332,38 @@ sof_ipc4_build_param(struct sof_ipc4_module *m)
 }
 
 int
+sof_ipc4_tdfb_prepare(struct sof_ipc4_module *m)
+{
+	size_t offset, size;
+
+	if (m == NULL || m->kind != SOF_IPC4_PROCESS ||
+	    m->in_pins != 1 || m->out_pins != 1 ||
+	    m->in_formats == 0 || m->out_formats == 0 ||
+	    m->in.pin_index >= m->in_pins || m->out.pin_index >= m->out_pins ||
+	    m->param_bytes != SOF_IPC4_BASE_CFG_SIZE)
+		return (EINVAL);
+	size = sizeof(struct ipc4_base_module_extended_cfg) +
+	    sizeof(struct ipc4_input_pin_format) +
+	    sizeof(struct ipc4_output_pin_format);
+	if (size > sizeof(m->init_extra))
+		return (EINVAL);
+	memset(m->init_extra, 0, size);
+	memcpy(m->init_extra, m->param, m->param_bytes);
+	sof_ipc4_put_le32(m->init_extra + SOF_IPC4_BASE_CFG_SIZE,
+	    m->in_pins | (m->out_pins << 16));
+	offset = sizeof(struct ipc4_base_module_extended_cfg);
+	sof_ipc4_put_le32(m->init_extra + offset, m->in.pin_index);
+	sof_ipc4_put_le32(m->init_extra + offset + 4, m->in.buffer_size);
+	sof_ipc4_put_format(m->init_extra + offset + 8, &m->in);
+	offset += sizeof(struct ipc4_input_pin_format);
+	sof_ipc4_put_le32(m->init_extra + offset, m->out.pin_index);
+	sof_ipc4_put_le32(m->init_extra + offset + 4, m->out.buffer_size);
+	sof_ipc4_put_format(m->init_extra + offset + 8, &m->out);
+	m->init_extra_bytes = (uint16_t)size;
+	return (0);
+}
+
+int
 sof_ipc4_copier_set_gateway_config(struct sof_ipc4_module *module,
     const void *config, size_t size)
 {
@@ -374,6 +434,10 @@ sof_ipc4_add_module(struct sof_ipc4_tplg *tplg, struct sof_ipc4_widget *w,
 	uint32_t widget_id, uint32_t index, const struct sof_ipc4_fw_module *fw,
 	unsigned fw_count, const char **reason)
 {
+	static const uint8_t tdfb_uuid[16] = {
+		0x49, 0x17, 0x51, 0xdd, 0xfa, 0xd9, 0x5c, 0x45,
+		0xb3, 0xa7, 0x13, 0x58, 0x56, 0x93, 0xf1, 0xaf
+	};
 	struct sof_ipc4_module *m;
 	unsigned i, instance;
 	if (tplg->module_count == SOF_IPC4_MAX_MODULES || index >= 0xff ||
@@ -446,17 +510,25 @@ sof_ipc4_add_module(struct sof_ipc4_tplg *tplg, struct sof_ipc4_widget *w,
 	}
 	w->m.instance_id = (uint8_t)instance;
 	w->m.pipeline_id = (uint8_t)index;
-	m = &tplg->modules[tplg->module_count++];
+	m = &tplg->modules[tplg->module_count];
 	*m = w->m;
 	sof_ipc4_build_param(m);
+	if (m->kind == SOF_IPC4_PROCESS &&
+	    memcmp(m->uuid, tdfb_uuid, sizeof(tdfb_uuid)) == 0 &&
+	    sof_ipc4_tdfb_prepare(m) != 0) {
+		*reason = "invalid TDFB pin formats";
+		return (EINVAL);
+	}
+	tplg->module_count++;
 	return (0);
 }
 
-/* Skip the kcontrol records that trail a widget. */
 static int
-sof_ipc4_skip_controls(const uint8_t *data, size_t end, size_t *offset,
-    uint32_t count)
+sof_ipc4_parse_controls(const uint8_t *data, size_t end, size_t *offset,
+    uint32_t count, uint32_t widget_id, struct sof_ipc4_widget *w)
 {
+	struct sof_ipc4_module_config *config;
+	const uint8_t *priv;
 	uint32_t type, fixed, private_size, i;
 
 	for (i = 0; i < count; i++) {
@@ -471,6 +543,20 @@ sof_ipc4_skip_controls(const uint8_t *data, size_t end, size_t *offset,
 		private_size = sof_ipc4_read_le32(data + *offset + fixed - 4);
 		if (private_size > end - *offset - fixed)
 			return (EINVAL);
+		if (widget_id == WIDGET_EFFECT && type == 2 && private_size != 0) {
+			priv = data + *offset + fixed;
+			if (private_size < TPLG_SOF_ABI_HDR_SIZE ||
+			    sof_ipc4_read_le32(priv) != TPLG_SOF4_MAGIC ||
+			    sof_ipc4_read_le32(priv + 4) > 0xff ||
+			    sof_ipc4_read_le32(priv + 8) !=
+			    private_size - TPLG_SOF_ABI_HDR_SIZE ||
+			    w->m.config_count == SOF_IPC4_MAX_CONFIGS)
+				return (EINVAL);
+			config = &w->m.configs[w->m.config_count++];
+			config->param_id = sof_ipc4_read_le32(priv + 4);
+			config->size = sof_ipc4_read_le32(priv + 8);
+			config->data = priv + TPLG_SOF_ABI_HDR_SIZE;
+		}
 		*offset += fixed + private_size;
 	}
 	return (0);
@@ -505,7 +591,8 @@ sof_ipc4_parse_widgets(const uint8_t *data, size_t offset, size_t end,
 			return (EINVAL);
 		offset += private_size;
 		*reason = "bad widget kcontrol";
-		if (sof_ipc4_skip_controls(data, end, &offset, controls) != 0)
+		if (sof_ipc4_parse_controls(data, end, &offset, controls,
+		    widget_id, &w) != 0)
 			return (EINVAL);
 		if (widget_id == WIDGET_SCHEDULER) {
 			*reason = "bad pipeline";
@@ -531,6 +618,53 @@ sof_ipc4_find_module(const struct sof_ipc4_tplg *tplg, const char *name)
 		if (strcmp(tplg->modules[i].name, name) == 0)
 			break;
 	return (i);
+}
+
+int
+sof_ipc4_order_bindings(const struct sof_ipc4_tplg *tplg,
+    const uint8_t *selected, uint8_t *order, unsigned *count)
+{
+	uint8_t incoming[SOF_IPC4_MAX_MODULES];
+	uint8_t visited[SOF_IPC4_MAX_MODULES];
+	unsigned i, node, edges, emitted;
+	const struct sof_ipc4_binding *binding;
+
+	if (tplg == NULL || selected == NULL || order == NULL || count == NULL ||
+	    tplg->module_count > SOF_IPC4_MAX_MODULES ||
+	    tplg->binding_count > SOF_IPC4_MAX_BINDINGS)
+		return (EINVAL);
+	memset(incoming, 0, sizeof(incoming));
+	memset(visited, 0, sizeof(visited));
+	edges = emitted = 0;
+	for (i = 0; i < tplg->binding_count; i++) {
+		binding = &tplg->bindings[i];
+		if (binding->src >= tplg->module_count ||
+		    binding->dst >= tplg->module_count)
+			return (EINVAL);
+		if (selected[binding->src] && selected[binding->dst]) {
+			incoming[binding->dst]++;
+			edges++;
+		}
+	}
+	for (;;) {
+		for (node = 0; node < tplg->module_count; node++)
+			if (selected[node] && !visited[node] && incoming[node] == 0)
+				break;
+		if (node == tplg->module_count)
+			break;
+		visited[node] = 1;
+		for (i = 0; i < tplg->binding_count; i++) {
+			binding = &tplg->bindings[i];
+			if (binding->src == node && selected[binding->dst]) {
+				order[emitted++] = (uint8_t)i;
+				incoming[binding->dst]--;
+			}
+		}
+	}
+	if (emitted != edges)
+		return (EINVAL);
+	*count = emitted;
+	return (0);
 }
 
 /* Queues are numbered per module in graph order. */
@@ -1016,9 +1150,6 @@ static int
 sof_ipc4_bind_module(struct sof_softc *sc, const struct sof_ipc4_tplg *tplg,
 	struct sof_ipc4_binding *b, uint32_t type);
 static int
-sof_ipc4_bind_edge(struct sof_softc *sc, struct sof_ipc4_tplg *tplg,
-	unsigned src, unsigned dst);
-static int
 sof_ipc4_instantiate_playback(struct sof_softc *sc,
 	struct sof_ipc4_tplg *tplg);
 static int
@@ -1081,8 +1212,7 @@ static void
 sof_ipc4_tplg_fini(struct sof_softc *sc)
 {
 	struct sof_ipc4_tplg *tplg = sc->ipc4_tplg;
-	struct sof_ipc4_binding direct;
-	unsigned i, gain, dai;
+	unsigned i;
 
 	sc->play_pipe_ready = false;
 	if (tplg == NULL)
@@ -1105,23 +1235,8 @@ sof_ipc4_tplg_fini(struct sof_softc *sc)
 			(void)sof_ipc4_set_pipeline_state(sc, p,
 			    SOF_IPC4_PIPELINE_STATE_RESET);
 	}
-	gain = dai = tplg->module_count;
-	for (i = 0; i < tplg->module_count; i++) {
-		if (strcmp(tplg->modules[i].name, "gain.2.1") == 0)
-			gain = i;
-		else if (strcmp(tplg->modules[i].name,
-		    "dai-copier.HDA.Analog.playback") == 0)
-			dai = i;
-	}
-	if (gain < tplg->module_count && dai < tplg->module_count &&
-	    tplg->modules[gain].initialized && tplg->modules[dai].initialized) {
-		memset(&direct, 0, sizeof(direct));
-		direct.src = (uint8_t)gain;
-		direct.dst = (uint8_t)dai;
-		(void)sof_ipc4_bind_module(sc, tplg, &direct, SOF_IPC4_MOD_UNBIND);
-	}
-	for (i = 0; i < tplg->binding_count; i++) {
-		struct sof_ipc4_binding *b = &tplg->bindings[i];
+	for (i = tplg->binding_count; i > 0; i--) {
+		struct sof_ipc4_binding *b = &tplg->bindings[i - 1];
 		if (b->bound && tplg->modules[b->src].initialized &&
 		    tplg->modules[b->dst].initialized)
 			(void)sof_ipc4_bind_module(sc, tplg, b,
@@ -1151,18 +1266,13 @@ sof_ipc4_tplg_fini(struct sof_softc *sc)
 static int
 sof_ipc4_set_capture_gain(struct sof_softc *sc, unsigned left, unsigned right)
 {
-	static const uint32_t gain_table[11] = {
-		0x00679f1cU, 0x00b8449cU, 0x0147ae14U, 0x0246b4e4U,
-		0x040c3714U, 0x0732ae18U, 0x0ccccccdU, 0x16c310e3U,
-		0x287a26c4U, 0x47faccf0U, 0x7fffffffU
-	};
 	struct ipc4_peak_volume_config config;
 	struct ipc4_module_large_config message;
 	struct sof_ipc4_module *gain;
 	struct sof_ipc4_tplg *tplg = sc->ipc4_tplg;
 	uint32_t primary, extension, values[2];
 	size_t rx;
-	unsigned i, percent, bucket, remainder;
+	unsigned i;
 	int error;
 
 	if (tplg == NULL)
@@ -1173,22 +1283,8 @@ sof_ipc4_set_capture_gain(struct sof_softc *sc, unsigned left, unsigned right)
 	if (i == tplg->module_count || !tplg->modules[i].initialized)
 		return (ENXIO);
 	gain = &tplg->modules[i];
-	values[0] = MIN(left, 100U);
-	values[1] = MIN(right, 100U);
-	for (i = 0; i < 2; i++) {
-		percent = values[i];
-		if (percent == 0)
-			values[i] = 0;
-		else if (percent == 100)
-			values[i] = gain_table[10];
-		else {
-			bucket = percent / 10;
-			remainder = percent % 10;
-			values[i] = gain_table[bucket] +
-			    (uint32_t)(((uint64_t)(gain_table[bucket + 1] -
-			    gain_table[bucket]) * remainder + 5) / 10);
-		}
-	}
+	values[0] = sof_ipc4_capture_gain(left);
+	values[1] = sof_ipc4_capture_gain(right);
 	for (i = 0; i < 2; i++) {
 		memset(&config, 0, sizeof(config));
 		config.channel_id = htole32(i);
@@ -1279,11 +1375,14 @@ static int
 sof_ipc4_init_module(struct sof_softc *sc, struct sof_ipc4_module *m)
 {
 	struct ipc4_module_init_instance request;
+	struct sof_ipc4_request config_request;
+	const struct sof_ipc4_module_config *config;
 	const void *payload = m->init_extra_bytes != 0 ? m->init_extra : m->param;
 	size_t payload_bytes = m->init_extra_bytes != 0 ?
 	    m->init_extra_bytes : m->param_bytes;
 	uint32_t dwords = (uint32_t)(payload_bytes / 4U);
 	size_t rx;
+	unsigned i;
 	int error;
 
 	if (payload_bytes == 0 || (payload_bytes & 3U) != 0 || dwords > 0xffffU)
@@ -1300,9 +1399,24 @@ sof_ipc4_init_module(struct sof_softc *sc, struct sof_ipc4_module *m)
 	    payload, payload_bytes, NULL, 0, &rx);
 	if (error == 0)
 		m->initialized = 1;
-	SOF_INFO(sc, "IPC4 INIT_INSTANCE module=%u:%u ppl=%u pbs=%u status=0x%08x error=%d\n",
-	    m->module_id, m->instance_id, m->pipeline_id, dwords,
+	SOF_INFO(sc, "IPC4 INIT_INSTANCE module=%u:%u %s ppl=%u pbs=%u status=0x%08x error=%d\n",
+	    m->module_id, m->instance_id, m->name, m->pipeline_id, dwords,
 	    sc->ipc4_reply_status, error);
+	if (error != 0 || m->kind != SOF_IPC4_PROCESS)
+		return (error);
+	for (i = 0; i < m->config_count; i++) {
+		config = &m->configs[i];
+		error = sof_ipc4_module_config_request(m, config, &config_request);
+		if (error == 0)
+			error = sof_ipc4_tx(sc, config_request.primary,
+			    config_request.extension, config->data, config->size,
+			    NULL, 0, &rx);
+		SOF_INFO(sc, "IPC4 LARGE_CONFIG_SET %s ppl=%u param_id=%u size=%u status=0x%08x error=%d\n",
+		    m->name, m->pipeline_id, config->param_id, config->size,
+		    sc->ipc4_reply_status, error);
+		if (error != 0)
+			return (error);
+	}
 	return (error);
 }
 
@@ -1359,26 +1473,23 @@ sof_ipc4_bind_module(struct sof_softc *sc, const struct sof_ipc4_tplg *tplg,
 }
 
 static int
-sof_ipc4_bind_edge(struct sof_softc *sc, struct sof_ipc4_tplg *tplg,
-	unsigned src, unsigned dst)
+sof_ipc4_bind_selected(struct sof_softc *sc, struct sof_ipc4_tplg *tplg,
+    const uint8_t *selected)
 {
-	struct sof_ipc4_binding *binding;
-	unsigned i;
+	uint8_t order[SOF_IPC4_MAX_BINDINGS];
+	unsigned count, i;
+	int error;
 
-	for (i = 0; i < tplg->binding_count; i++) {
-		binding = &tplg->bindings[i];
-		if (binding->src == src && binding->dst == dst &&
-		    binding->src_queue == 0 && binding->dst_queue == 0)
-			return (binding->bound ? 0 : sof_ipc4_bind_module(sc, tplg,
-			    binding, SOF_IPC4_MOD_BIND));
+	error = sof_ipc4_order_bindings(tplg, selected, order, &count);
+	if (error != 0)
+		return (error);
+	for (i = 0; i < count; i++) {
+		error = sof_ipc4_bind_module(sc, tplg, &tplg->bindings[order[i]],
+		    SOF_IPC4_MOD_BIND);
+		if (error != 0)
+			return (error);
 	}
-	if (tplg->binding_count >= SOF_IPC4_MAX_BINDINGS)
-		return (ENOSPC);
-	binding = &tplg->bindings[tplg->binding_count++];
-	memset(binding, 0, sizeof(*binding));
-	binding->src = (uint8_t)src;
-	binding->dst = (uint8_t)dst;
-	return (sof_ipc4_bind_module(sc, tplg, binding, SOF_IPC4_MOD_BIND));
+	return (0);
 }
 
 static struct sof_ipc4_pipeline *
@@ -1395,6 +1506,26 @@ static void
 sof_ipc4_rollback_playback(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 {
 	unsigned i;
+	for (i = 0; i < tplg->pipeline_count; i++) {
+		struct sof_ipc4_pipeline *p = &tplg->pipelines[i];
+		if ((p->id == 1 || p->id == 2) && p->created &&
+		    p->state == SOF_IPC4_PIPELINE_STATE_RUNNING)
+			(void)sof_ipc4_set_pipeline_state(sc, p,
+			    SOF_IPC4_PIPELINE_STATE_PAUSED);
+	}
+	for (i = 0; i < tplg->pipeline_count; i++) {
+		struct sof_ipc4_pipeline *p = &tplg->pipelines[i];
+		if ((p->id == 1 || p->id == 2) && p->created &&
+		    p->state != SOF_IPC4_PIPELINE_STATE_RESET)
+			(void)sof_ipc4_set_pipeline_state(sc, p,
+			    SOF_IPC4_PIPELINE_STATE_RESET);
+	}
+	for (i = tplg->binding_count; i > 0; i--) {
+		struct sof_ipc4_binding *b = &tplg->bindings[i - 1];
+		if (b->bound && (tplg->modules[b->src].pipeline_id == 1 ||
+		    tplg->modules[b->src].pipeline_id == 2))
+			(void)sof_ipc4_bind_module(sc, tplg, b, SOF_IPC4_MOD_UNBIND);
+	}
 	for (i = 0; i < tplg->module_count; i++) {
 		if ((tplg->modules[i].pipeline_id == 1 ||
 		    tplg->modules[i].pipeline_id == 2) &&
@@ -1413,7 +1544,7 @@ sof_ipc4_instantiate_playback(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 {
 	struct sof_ipc4_pipeline *p1 = sof_ipc4_find_pipeline(tplg, 1);
 	struct sof_ipc4_pipeline *p2 = sof_ipc4_find_pipeline(tplg, 2);
-	struct sof_ipc4_binding direct;
+	uint8_t selected[SOF_IPC4_MAX_MODULES] = { 0 };
 	unsigned i, gain, dai, host;
 	uint32_t host_node, link_node;
 	int error;
@@ -1423,6 +1554,7 @@ sof_ipc4_instantiate_playback(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 	gain = dai = host = tplg->module_count;
 	for (i = 0; i < tplg->module_count; i++) {
 		struct sof_ipc4_module *m = &tplg->modules[i];
+		selected[i] = m->pipeline_id == 1 || m->pipeline_id == 2;
 		if (strcmp(m->name, "gain.2.1") == 0)
 			gain = i;
 		else if (strcmp(m->name, "dai-copier.HDA.Analog.playback") == 0)
@@ -1455,28 +1587,10 @@ sof_ipc4_instantiate_playback(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 	for (i = 0; i < tplg->module_count; i++) {
 		struct sof_ipc4_module *m = &tplg->modules[i];
 		if ((m->pipeline_id == 1 || m->pipeline_id == 2) &&
-		    m->kind != SOF_IPC4_PROCESS &&
 		    (error = sof_ipc4_init_module(sc, m)) != 0)
 			goto fail;
 	}
-	for (i = 0; i < tplg->binding_count; i++) {
-		struct sof_ipc4_binding *b = &tplg->bindings[i];
-		if (tplg->modules[b->src].kind == SOF_IPC4_PROCESS ||
-		    tplg->modules[b->dst].kind == SOF_IPC4_PROCESS)
-			continue;
-		if ((tplg->modules[b->src].pipeline_id == 1 ||
-		    tplg->modules[b->src].pipeline_id == 2) &&
-		    (error = sof_ipc4_bind_module(sc, tplg, b,
-		    SOF_IPC4_MOD_BIND)) != 0)
-			goto fail;
-	}
-	memset(&direct, 0, sizeof(direct));
-	direct.src = (uint8_t)gain;
-	direct.dst = (uint8_t)dai;
-	direct.src_queue = 0;
-	direct.dst_queue = 0;
-	if ((error = sof_ipc4_bind_module(sc, tplg, &direct,
-	    SOF_IPC4_MOD_BIND)) != 0)
+	if ((error = sof_ipc4_bind_selected(sc, tplg, selected)) != 0)
 		goto fail;
 
 	if ((error = sof_ipc4_set_pipeline_state(sc, p1,
@@ -1570,6 +1684,7 @@ sof_ipc4_instantiate_capture(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 	struct sof_ipc4_module *dmic_dai, *dmic_gain, *dmic_host;
 	struct sof_ipc4_module *hda_dai, *hda_host;
 	struct sof_ipc4_pipeline *pipelines[4];
+	uint8_t selected[SOF_IPC4_MAX_MODULES] = { 0 };
 	uint32_t dmic_first, dmic_second, hda_first, hda_second;
 	uint64_t llp_first, llp_second;
 	unsigned modules[5], i;
@@ -1618,13 +1733,13 @@ sof_ipc4_instantiate_capture(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 		if ((error = sof_ipc4_create_pipeline(sc, pipelines[i])) != 0)
 			goto fail;
 	}
-	for (i = 0; i < nitems(modules); i++) {
-		if ((error = sof_ipc4_init_module(sc, &tplg->modules[modules[i]])) != 0)
+	for (i = 0; i < tplg->module_count; i++) {
+		selected[i] = sof_ipc4_capture_pipeline_id(tplg->modules[i].pipeline_id);
+		if (selected[i] &&
+		    (error = sof_ipc4_init_module(sc, &tplg->modules[i])) != 0)
 			goto fail;
 	}
-	if ((error = sof_ipc4_bind_edge(sc, tplg, modules[0], modules[1])) != 0 ||
-	    (error = sof_ipc4_bind_edge(sc, tplg, modules[1], modules[2])) != 0 ||
-	    (error = sof_ipc4_bind_edge(sc, tplg, modules[3], modules[4])) != 0)
+	if ((error = sof_ipc4_bind_selected(sc, tplg, selected)) != 0)
 		goto fail;
 	for (i = 0; i < nitems(pipelines); i++) {
 		if ((error = sof_ipc4_set_pipeline_state(sc, pipelines[i],

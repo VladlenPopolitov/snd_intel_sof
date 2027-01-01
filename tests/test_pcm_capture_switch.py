@@ -15,6 +15,7 @@ harness = r"""
 #include <string.h>
 #define SOF_DMA_AUDIO_SIZE 32U
 #define SOF_DEFAULT_SAMPLE_RATE 48000U
+#define SOF_IPC_V3 3
 #define SOF_IPC_V4 4
 #define SOF_HDA_SD1_BASE 0xa0
 #define SOF_HDA_SD_LPIB 4
@@ -25,9 +26,9 @@ harness = r"""
 #define mtx_assert(...) ((void)0)
 #define atomic_load_acq_int(value) (*(value))
 struct sof_softc {
-    bool hda_cap_ready;
+    bool hda_cap_ready, capture_muted;
     uint8_t *rec_hda_buf, *dma_kva;
-    uint32_t dma_audio_off, hda_pos, dmic_pos;
+    uint32_t dma_audio_off, hda_pos, dmic_pos, dmic_fifo_bits;
     int ipc_version;
     void *dma_tag, *dma_map;
     struct { unsigned headset_mic_plugged; } codec;
@@ -77,12 +78,48 @@ int main(void)
     sof_pcm_capture_update(&ch);
     assert(ch.rec_write_pos == 16 && memcmp(output, dmic + 24, 8) == 0);
     assert(memcmp(output + 8, dmic, 8) == 0);
+    sc.capture_muted = true;
+    sc.dmic_pos = 16;
+    sof_pcm_capture_update(&ch);
+    for (index = 16; index < 24; index++) assert(output[index] == 0);
+    sc.capture_muted = false;
     sc.codec.headset_mic_plugged = 1;
     ch.channels = 4;
     assert(!sof_pcm_want_hda(&ch));
     ch.channels = 2;
     sc.hda_cap_ready = false;
     assert(!sof_pcm_want_hda(&ch));
+    {
+        int32_t samples[] = { 0, 1000000, -1000000, INT32_MAX,
+            INT32_MIN, 1, -1, 0 };
+        int32_t result[8];
+        memcpy(dmic, samples, sizeof(samples));
+        memset(output, 0, sizeof(output));
+        sc.ipc_version = SOF_IPC_V3;
+        sc.dmic_fifo_bits = 32;
+        sc.dmic_pos = 16;
+        ch.rec_use_hda = false;
+        ch.rec_source_pos = 0;
+        ch.rec_write_pos = 0;
+        sof_pcm_capture_update(&ch);
+        memcpy(result, output, 16);
+        assert(result[0] == 0 && result[1] == 1000000);
+        assert(result[2] == -1000000 && result[3] == INT32_MAX);
+        ch.rec_source_pos = 16;
+        ch.rec_write_pos = 24;
+        sc.dmic_pos = 8;
+        sof_pcm_capture_update(&ch);
+        memcpy(result, output, sizeof(result));
+        assert(result[6] == INT32_MIN && result[7] == 1);
+        assert(result[0] == -1 && result[1] == 0 && result[2] == 0);
+        sc.ipc_version = SOF_IPC_V4;
+        ch.rec_source_pos = 0;
+        ch.rec_write_pos = 0;
+        sc.dmic_pos = 8;
+        sof_pcm_capture_update(&ch);
+        memcpy(result, output, 8);
+        assert(result[0] == 0 && result[1] == 1000000);
+    }
     return 0;
 }
 """

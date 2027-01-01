@@ -468,14 +468,18 @@ sof_dmic_db_to_gain(int32_t db)
 static uint32_t
 sof_dmic_percent_to_gain(struct sof_softc *sc, unsigned value)
 {
+	int32_t min_db, max_db, db;
+
 	value = MIN(value, 100U);
 	if (value == 0)
 		return (0);
 	if (sc->dmic_gain_step_db == 0)
 		return ((value * SOF_TPLG_PGA_MAX_VOL + 50) / 100);
-	return (sof_dmic_db_to_gain(sc->dmic_gain_min_db +
-	    (int32_t)(sc->dmic_gain_step_db *
-	    ((sc->dmic_gain_steps * value + 50) / 100))));
+	min_db = sc->dmic_gain_min_db;
+	max_db = min_db + (int32_t)(sc->dmic_gain_step_db *
+	    sc->dmic_gain_steps);
+	db = (int32_t)((2000U * value + 50U) / 100U);
+	return (sof_dmic_db_to_gain(MAX(min_db, MIN(db, max_db))));
 }
 
 int
@@ -518,7 +522,8 @@ sof_ipc_set_dmic_gain(struct sof_softc *sc, unsigned left, unsigned right)
 	for (channel = 0; channel < 2; channel++) {
 		value = MIN(channel == 0 ? left : right, 100U);
 		msg.chanv[channel].channel = channel;
-		msg.chanv[channel].value = sof_dmic_percent_to_gain(sc, value);
+		msg.chanv[channel].value = value == 0 ? 0 :
+		    MIN(sof_dmic_db_to_gain(1200), sc->dmic_gain_max);
 	}
 	error = sof_ipc_tx(sc, &msg, msg_len, &reply, sizeof(reply));
 	if (error == 0)
@@ -1309,6 +1314,19 @@ sof_hda_capture_graph_init(struct sof_softc *sc,
 			error = sof_ipc_tx(sc, &msg, msg_len, &crep, sizeof(crep));
 		} else if (widget->tplg_id == SND_SOC_TPLG_DAPM_PGA) {
 			struct sof_volume_new_msg msg;
+			if (widget->has_pga_scale) {
+				uint32_t maximum = widget->pga_max;
+
+				if (widget->pga_platform_max != 0)
+					maximum = MIN(maximum, widget->pga_platform_max);
+				SOF_INFO(sc, "HDA capture PGA '%s' range=%lld..%lld centi-dB step=%u\n",
+				    widget->name,
+				    (long long)widget->pga_min_db +
+				    (long long)widget->pga_min * widget->pga_step_db,
+				    (long long)widget->pga_min_db +
+				    (long long)maximum * widget->pga_step_db,
+				    widget->pga_step_db);
+			}
 			memset(&msg, 0, sizeof(msg));
 			msg_len = sof_init_comp_hdr(&msg.vol.comp, &msg.ext,
 			    sizeof(msg.vol), SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_COMP_NEW,

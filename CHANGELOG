@@ -1,3 +1,9 @@
+0.2.0
+- Add IPC4 firmware/topology selection and per-chip automatic IPC defaults; Tiger Lake-LP IPC4 playback, DMIC capture, and headset microphone switching are verified.
+- Add ACE 1.0/2.0/3.0 generation metadata and requested Meteor Lake, Arrow Lake, Lunar Lake, and Panther Lake PCI IDs with IPC4 defaults.
+- Decline ACE devices at probe until ACE-specific power sequencing, ROM boot, and IPC transport are implemented; prevent ACE hardware from entering the cAVS boot path.
+- Add ACE IDs to rc.d controller discovery and note that the `8086:ae28` Arrow Lake mapping is unverified upstream.
+
 0.1.5
 - Add a FreeBSD rc.d service for boot and runtime handoff between snd_hda and snd_intel_sof.
 - Install and deinstall the kernel module and service with DESTDIR and PREFIX support.

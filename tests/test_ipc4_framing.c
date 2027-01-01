@@ -14,8 +14,17 @@ main(void)
 	union ipc4_notification_header notification_header;
 	struct sof_ipc4_tlv tlv;
 	struct sof_ipc4_request request;
+	struct sof_ipc4_module module;
+	struct sof_ipc4_module_config config;
 	size_t offset;
+	unsigned percent;
 
+	assert(sof_ipc4_capture_gain(0) == 0);
+	assert(sof_ipc4_capture_gain(75) == 0x5a82799aU);
+	assert(sof_ipc4_capture_gain(100) == 0x7fffffffU);
+	assert(sof_ipc4_capture_gain(101) == 0x7fffffffU);
+	for (percent = 1; percent <= 100; percent++)
+		assert(sof_ipc4_capture_gain(percent) >= sof_ipc4_capture_gain(percent - 1));
 	assert(SOF_IPC4_PIPELINE_STATE_RESET == 2U);
 	assert(SOF_IPC4_HIPCTDD == SOF_IPC4_HIPCTDR + 8);
 	assert(SOF_IPC4_HIPCIDD == SOF_IPC4_HIPCIDR + 8);
@@ -57,6 +66,21 @@ main(void)
 	assert(request.primary == primary && request.extension == 0x30800000U);
 	assert(sof_ipc4_base_config_request(0, &request) == -1);
 	assert(sof_ipc4_base_config_request(IPC4_FW_CONFIG, NULL) == -1);
+	memset(&module, 0, sizeof(module));
+	memset(&config, 0, sizeof(config));
+	module.module_id = 0x1234;
+	module.instance_id = 0x56;
+	config.data = tuples;
+	config.param_id = 0x78;
+	config.size = 788;
+	assert(sof_ipc4_module_config_request(&module, &config, &request) == 0);
+	assert(request.primary == 0x44561234U);
+	assert(request.extension == 0x37800314U);
+	config.size = SOF_IPC4_MAILBOX_SIZE + 1;
+	assert(sof_ipc4_module_config_request(&module, &config, &request) != 0);
+	config.size = 1;
+	config.param_id = 256;
+	assert(sof_ipc4_module_config_request(&module, &config, &request) != 0);
 	offset = 0;
 	assert(sof_ipc4_tlv_next(tuples + 1, sizeof(tuples) - 1, &offset, &tlv) == 1);
 	assert(tlv.type == 1 && tlv.length == 3 && tlv.data[2] == 7);

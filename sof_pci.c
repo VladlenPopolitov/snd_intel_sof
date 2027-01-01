@@ -9,10 +9,13 @@
 #include <sys/sysctl.h>
 
 int sof_debug = 0;
+int sof_codec_quirks = 1;
 SYSCTL_NODE(_hw, OID_AUTO, snd_intel_sof, CTLFLAG_RD | CTLFLAG_MPSAFE, 0,
 	"Intel SOF audio driver");
 SYSCTL_INT(_hw_snd_intel_sof, OID_AUTO, debug, CTLFLAG_RWTUN, &sof_debug, 0,
 	"Debug verbosity level (0=off, 1=lifecycle, 2=verbose)");
+SYSCTL_INT(_hw_snd_intel_sof, OID_AUTO, codec_quirks, CTLFLAG_RDTUN,
+    &sof_codec_quirks, 0, "Enable board-specific codec quirks");
 SYSCTL_STRING(_hw_snd_intel_sof, OID_AUTO, version, CTLFLAG_RD,
 	SND_INTEL_SOF_VERSION, 0, "Driver version");
 
@@ -51,6 +54,8 @@ TUNABLE_STR("hw.snd_intel_sof.tplg", sof_tplg_override, sizeof(sof_tplg_override
 static const struct sof_chip_info sof_chips[] = {
 	{
 		.device_id = PCI_DEVICE_INTEL_CML_LP,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Comet Lake-LP SOF Audio Controller",
 		.default_fw = "sof-cml",
 		.default_tplg = "sof-hda-generic-2ch",
@@ -60,6 +65,8 @@ static const struct sof_chip_info sof_chips[] = {
 	},
 	{
 		.device_id = PCI_DEVICE_INTEL_CML_H,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Comet Lake-H SOF Audio Controller",
 		.default_fw = "sof-cml",
 		.default_tplg = "sof-hda-generic-2ch",
@@ -69,6 +76,8 @@ static const struct sof_chip_info sof_chips[] = {
 	},
 	{
 		.device_id = PCI_DEVICE_INTEL_ICL_LP,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Ice Lake-LP SOF Audio Controller",
 		.default_fw = "sof-icl",
 		.default_tplg = "sof-hda-generic-2ch",
@@ -78,6 +87,8 @@ static const struct sof_chip_info sof_chips[] = {
 	},
 	{
 		.device_id = PCI_DEVICE_INTEL_JSL,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Jasper Lake SOF Audio Controller",
 		.default_fw = "sof-jsl",
 		.default_tplg = "sof-hda-generic-2ch",
@@ -87,6 +98,8 @@ static const struct sof_chip_info sof_chips[] = {
 	},
 	{
 		.device_id = PCI_DEVICE_INTEL_TGL_LP,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Tiger Lake-LP SOF Audio Controller",
 		.default_fw = "sof-tgl",
 		.default_tplg = "sof-hda-generic-2ch",
@@ -96,6 +109,8 @@ static const struct sof_chip_info sof_chips[] = {
 	},
 	{
 		.device_id = PCI_DEVICE_INTEL_TGL_H,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Tiger Lake-H SOF Audio Controller",
 		.default_fw = "sof-tgl",
 		.default_tplg = "sof-hda-generic-2ch",
@@ -105,6 +120,8 @@ static const struct sof_chip_info sof_chips[] = {
 	},
 	{
 		.device_id = PCI_DEVICE_INTEL_ADL_P,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Alder Lake-P SOF Audio Controller",
 		.default_fw = "sof-adl",
 		.default_tplg = "sof-hda-generic-2ch",
@@ -114,6 +131,8 @@ static const struct sof_chip_info sof_chips[] = {
 	},
 	{
 		.device_id = PCI_DEVICE_INTEL_ADL_M,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Alder Lake-M SOF Audio Controller",
 		.default_fw = "sof-adl",
 		.default_tplg = "sof-hda-generic-2ch",
@@ -123,6 +142,8 @@ static const struct sof_chip_info sof_chips[] = {
 	},
 	{
 		.device_id = PCI_DEVICE_INTEL_ADL_N,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Alder Lake-N SOF Audio Controller",
 		.default_fw = "sof-adl",
 		.default_tplg = "sof-hda-generic-2ch",
@@ -132,6 +153,8 @@ static const struct sof_chip_info sof_chips[] = {
 	},
 	{
 		.device_id = PCI_DEVICE_INTEL_RPL_P,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Raptor Lake-P SOF Audio Controller",
 		.default_fw = "sof-rpl",
 		.default_tplg = "sof-hda-generic-2ch",
@@ -141,12 +164,54 @@ static const struct sof_chip_info sof_chips[] = {
 	},
 	{
 		.device_id = PCI_DEVICE_INTEL_RPL_S,
+		.generation = SOF_GEN_CAVS,
+		.default_ipc = SOF_IPC_V3,
 		.desc = "Intel Raptor Lake-S SOF Audio Controller",
 		.default_fw = "sof-rpl",
 		.default_tplg = "sof-hda-generic-2ch",
 		.boot_outbox_hint = 0x81000,
 		.sram_win_start = 0x80000,
 		.sram_win_end = 0xe0000,
+	},
+	{
+		.device_id = PCI_DEVICE_INTEL_MTL,
+		.generation = SOF_GEN_ACE1,
+		.default_ipc = SOF_IPC_V4,
+		.desc = "Intel Meteor Lake SOF Audio Controller (ACE 1.0)",
+		.default_fw = "sof-mtl",
+		.default_tplg = "sof-hda-generic-2ch",
+	},
+	{
+		.device_id = PCI_DEVICE_INTEL_ARL_S,
+		.generation = SOF_GEN_ACE1,
+		.default_ipc = SOF_IPC_V4,
+		.desc = "Intel Arrow Lake-S SOF Audio Controller (ACE 1.0)",
+		.default_fw = "sof-arl",
+		.default_tplg = "sof-hda-generic-2ch",
+	},
+	{
+		.device_id = PCI_DEVICE_INTEL_ARL,
+		.generation = SOF_GEN_ACE1,
+		.default_ipc = SOF_IPC_V4,
+		.desc = "Intel Arrow Lake SOF Audio Controller (unverified PCI ID)",
+		.default_fw = "sof-arl",
+		.default_tplg = "sof-hda-generic-2ch",
+	},
+	{
+		.device_id = PCI_DEVICE_INTEL_LNL,
+		.generation = SOF_GEN_ACE2,
+		.default_ipc = SOF_IPC_V4,
+		.desc = "Intel Lunar Lake SOF Audio Controller (ACE 2.0)",
+		.default_fw = "sof-lnl",
+		.default_tplg = "sof-hda-generic-2ch",
+	},
+	{
+		.device_id = PCI_DEVICE_INTEL_PTL,
+		.generation = SOF_GEN_ACE3,
+		.default_ipc = SOF_IPC_V4,
+		.desc = "Intel Panther Lake SOF Audio Controller (ACE 3.0)",
+		.default_fw = "sof-ptl",
+		.default_tplg = "sof-hda-generic-2ch",
 	},
 };
 
@@ -179,6 +244,11 @@ sof_probe(device_t dev)
 
 	if (sof_enable == 0)
 		return (ENXIO);
+	if (chip->generation != SOF_GEN_CAVS) {
+		device_printf(dev,
+		    "ACE generation detected; this build lacks the ACE power, ROM, and IPC transport path; declining attach\n");
+		return (ENXIO);
+	}
 
 	device_set_desc(dev, chip->desc);
 	return (BUS_PROBE_SPECIFIC);
@@ -279,7 +349,11 @@ sof_attach(device_t dev)
 	sc = device_get_softc(dev);
 	sc->dev = dev;
 	sc->chip = sof_lookup_chip(dev);
-	if (strcmp(sof_ipc_mode, "auto") == 0 || strcmp(sof_ipc_mode, "ipc3") == 0) {
+	if (strcmp(sof_ipc_mode, "auto") == 0) {
+		sc->ipc_version = sc->chip->default_ipc;
+		sc->ipc_ops = sc->ipc_version == SOF_IPC_V4 ?
+		    &sof_ipc4_ops : &sof_ipc3_ops;
+	} else if (strcmp(sof_ipc_mode, "ipc3") == 0) {
 		sc->ipc_version = SOF_IPC_V3;
 		sc->ipc_ops = &sof_ipc3_ops;
 	} else if (strcmp(sof_ipc_mode, "ipc4") == 0) {

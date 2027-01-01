@@ -29,8 +29,9 @@ int main(void)
     unsigned percent;
 
     assert(sof_dmic_percent_to_gain(&sc, 0) == 0);
-    assert(sof_dmic_percent_to_gain(&sc, 50) == 0x00002d86);
-    assert(sof_dmic_percent_to_gain(&sc, 75) == 0x0001699c);
+    assert(sof_dmic_percent_to_gain(&sc, 1) == sof_dmic_db_to_gain(20));
+    assert(sof_dmic_percent_to_gain(&sc, 50) == sof_dmic_db_to_gain(1000));
+    assert(sof_dmic_percent_to_gain(&sc, 75) == sof_dmic_db_to_gain(1500));
     assert(sof_dmic_percent_to_gain(&sc, 100) == 0x000a0000);
     assert(sof_dmic_percent_to_gain(&sc, 101) == 0x000a0000);
     for (percent = 0; percent <= 100; percent++) {
@@ -39,9 +40,13 @@ int main(void)
         previous = gain;
     }
     sc.dmic_gain_steps = 80;
-    assert(sof_dmic_percent_to_gain(&sc, 100) == 2072430);
+    assert(sof_dmic_percent_to_gain(&sc, 100) == 0x000a0000);
     sc.dmic_gain_steps = 90;
-    assert(sof_dmic_percent_to_gain(&sc, 100) == 6553600);
+    assert(sof_dmic_percent_to_gain(&sc, 100) == 0x000a0000);
+    sc.dmic_gain_min_db = -500;
+    sc.dmic_gain_steps = 10;
+    assert(sof_dmic_percent_to_gain(&sc, 1) == sof_dmic_db_to_gain(20));
+    assert(sof_dmic_percent_to_gain(&sc, 100) == sof_dmic_db_to_gain(500));
     sc.dmic_gain_step_db = 0;
     assert(sof_dmic_percent_to_gain(&sc, 0) == 0);
     assert(sof_dmic_percent_to_gain(&sc, 100) == 65536);
@@ -82,7 +87,7 @@ struct sof_ipc_reply { struct sof_ipc_cmd_hdr hdr; int32_t error; };
 struct sof_ipc_host_buffer { uint32_t dummy[8]; };
 struct sof_softc {
     int32_t dmic_gain_min_db;
-    uint32_t dmic_gain_step_db, dmic_gain_steps;
+    uint32_t dmic_gain_step_db, dmic_gain_steps, dmic_gain_max;
     uint32_t dmic_pga_comp_id, dmic_channels, hda_in_pga_comp_id;
     bool dsp_ready, hda_cap_ready;
 };
@@ -103,12 +108,14 @@ static int sof_ipc_tx(struct sof_softc *sc, const void *message, size_t length,
 int main(void)
 {
     struct sof_softc sc = { .dmic_gain_min_db = -5000, .dmic_gain_step_db = 100,
-        .dmic_gain_steps = 70, .dmic_pga_comp_id = 4, .dmic_channels = 4,
+        .dmic_gain_steps = 70, .dmic_gain_max = 0x000a0000,
+        .dmic_pga_comp_id = 4, .dmic_channels = 4,
         .hda_in_pga_comp_id = 204, .dsp_ready = true, .hda_cap_ready = true };
     assert(sof_ipc_set_dmic_gain(&sc, 0, 100) == 0);
     assert(calls == 2 && sent[0].comp_id == 4 && sent[0].num_elems == 4);
     assert(sent[1].comp_id == 204 && sent[1].num_elems == 2);
-    assert(sent[1].chanv[0].value == 0 && sent[1].chanv[1].value == 0x000a0000);
+    assert(sent[0].chanv[1].value == 0x000a0000);
+    assert(sent[1].chanv[0].value == 0 && sent[1].chanv[1].value == 0x0003fb28);
     calls = 0; sc.hda_cap_ready = false;
     assert(sof_ipc_set_dmic_gain(&sc, 75, 75) == 0 && calls == 1);
     calls = 0; fail_at = 1; sc.hda_cap_ready = true;

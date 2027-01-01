@@ -30,11 +30,35 @@
 #define SOF_IPC4_ADSPIC		0x08U
 #define SOF_IPC4_IRQ_BITS		3U
 
+static inline uint32_t
+sof_ipc4_capture_gain(unsigned percent)
+{
+	static const uint32_t gains[] = {
+		16462U << 15, 18471U << 15, 20724U << 15,
+		23253U << 15, 26090U << 15, 29274U << 15,
+		32846U << 15, 36854U << 15, 41350U << 15,
+		0x5a82799aU, 52057U << 15, 58409U << 15, 0x7fffffffU
+	};
+	unsigned scaled, index, fraction;
+
+	if (percent == 0)
+		return (0);
+	if (percent >= 100)
+		return (0x7fffffffU);
+	scaled = percent * 12;
+	index = scaled / 100;
+	fraction = scaled % 100;
+	return (gains[index] + (uint32_t)(((uint64_t)(gains[index + 1] -
+	    gains[index]) * fraction + 50) / 100));
+}
+
 /* Size of struct sof_man_module; the reply is limited to one 4 KiB block. */
 #define SOF_IPC4_MODULE_ENTRY_SIZE	116U
 #define SOF_IPC4_MAX_FW_MODULES		35U
 #define SOF_IPC4_MAX_MODULES		48U
 #define SOF_IPC4_MAX_BINDINGS		48U
+#define SOF_IPC4_MAX_CONFIGS		16U
+#define SOF_IPC4_MAILBOX_SIZE		4096U
 #define SOF_IPC4_NAME_SIZE		44U
 #define SOF_IPC4_BASE_CFG_SIZE		sizeof(struct ipc4_base_module_cfg)
 #define SOF_IPC4_COPIER_NODE_ID_OFFSET	(sizeof(struct ipc4_base_module_cfg) + \
@@ -66,6 +90,7 @@ enum sof_ipc4_module_kind {
 };
 
 struct sof_ipc4_format {
+	uint32_t pin_index;
 	uint32_t rate;
 	uint32_t depth;
 	uint32_t ch_map;
@@ -87,6 +112,12 @@ struct sof_ipc4_pipeline {
 	uint8_t state;
 };
 
+struct sof_ipc4_module_config {
+	const uint8_t *data;
+	uint32_t size;
+	uint32_t param_id;
+};
+
 struct sof_ipc4_module {
 	char name[SOF_IPC4_NAME_SIZE];
 	char dai_type[8];
@@ -103,6 +134,8 @@ struct sof_ipc4_module {
 	uint32_t in_formats, out_formats;
 	uint32_t node_type, dai_index, direction, deep_buffer_ms;
 	uint32_t gain_init, curve_type, curve_duration;
+	unsigned config_count;
+	struct sof_ipc4_module_config configs[SOF_IPC4_MAX_CONFIGS];
 	/* First listed format of each direction; Stage 3B selects by stream. */
 	struct sof_ipc4_format in, out;
 	uint16_t param_bytes;
@@ -139,6 +172,12 @@ struct sof_ipc4_request {
 
 int sof_ipc4_base_config_request(uint32_t parameter,
     struct sof_ipc4_request *request);
+int sof_ipc4_module_config_request(const struct sof_ipc4_module *module,
+	const struct sof_ipc4_module_config *config,
+	struct sof_ipc4_request *request);
+int sof_ipc4_tdfb_prepare(struct sof_ipc4_module *module);
+int sof_ipc4_order_bindings(const struct sof_ipc4_tplg *tplg,
+	const uint8_t *selected, uint8_t *order, unsigned *count);
 int sof_ipc4_parse_modules(const uint8_t *data, size_t size,
     struct sof_ipc4_fw_module *modules, unsigned max, unsigned *count);
 int sof_ipc4_tplg_parse(const void *data, size_t size,

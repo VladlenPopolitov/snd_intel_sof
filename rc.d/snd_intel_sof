@@ -29,7 +29,7 @@ snd_intel_sof_devices()
 		line = tolower($0)
 		if (line !~ /class=0x04[0-9a-f][0-9a-f][0-9a-f][0-9a-f]/ ||
 		    line !~ /vendor=0x8086/ ||
-		    line !~ /device=0x(02c8|06c8|34c8|4dc8|a0c8|43c8|51c8|51cc|54c8|51ca|7a50)([[:space:]]|$)/)
+		    line !~ /device=0x(02c8|06c8|34c8|4dc8|a0c8|43c8|51c8|51cc|54c8|51ca|7a50|7e28|7728|ae28|a828|e428)([[:space:]]|$)/)
 			next
 		split($1, parts, "@")
 		sub(/:$/, "", parts[2])

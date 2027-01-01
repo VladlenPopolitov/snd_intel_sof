@@ -27,6 +27,8 @@ make test-stress
 
 See [TESTING.md](TESTING.md) for privileges, device-only suspend behavior, mixer restoration, timing assumptions and test limitations. On FreeBSD, `make -B` requests backward-compatible execution; it does not force rebuilding. Use the project's normal clean-build procedure when a fresh module is required, after checking for user-owned generated files.
 
+The IPC4 topology parser records processing-widget byte-control payloads after their 32-byte SOF4 ABI headers, including the header's parameter ID. These are zero-copy pointers: the topology buffer must remain valid and unchanged while the parsed topology is in use. A module can have at most 16 such controls; malformed headers, sizes, and parameter IDs outside the IPC4 8-bit range are rejected. After each processing module is initialized, its controls are sent to firmware before the topology graph is bound and paused. Each payload must fit in the 4 KiB IPC mailbox; fragmented transfers are not supported.
+
 The firmware blob loader tries firmware(9) first and then regular files in `/boot/firmware/` and the Intel SOF subdirectories. It retains the acquired data across device suspend/resume and releases it on teardown. Raw-file access is deferred until the root filesystem is mounted; automatic reprobe after an early failed attach is not implemented. On the tested FreeBSD version, firmware(9) may print module-lookup warnings before successful raw-file fallback even when driver debugging is off; these are emitted by the firmware subsystem.
 
 ## Diagnostics
