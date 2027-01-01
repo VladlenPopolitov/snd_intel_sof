@@ -34,15 +34,23 @@ def table(*endpoints):
 
 with tempfile.TemporaryDirectory() as directory:
     library = pathlib.Path(directory) / "nhlt.so"
-    wrapper = ("#include <stdint.h>\n#include <stddef.h>\n" + parser +
+    wrapper = ("#include <stdint.h>\n#include <stddef.h>\n#include <stdbool.h>\n#include <string.h>\n" + parser +
                "\nuint8_t parse(const uint8_t *p, size_t n) "
-               "{ return sof_nhlt_parse(p, n); }\n")
+               "{ return sof_nhlt_parse(p, n); }\n"
+               "size_t copy_config(const uint8_t *p, size_t n, unsigned c, "
+               "uint8_t *out, size_t cap) "
+               "{ return sof_nhlt_copy_dmic_config(p, n, c, out, cap, NULL); }\n")
     subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-shared",
                     "-fPIC", "-x", "c", "-", "-o", str(library)],
                    input=wrapper, text=True, check=True)
-    parse = ctypes.CDLL(str(library)).parse
+    compiled = ctypes.CDLL(str(library))
+    parse = compiled.parse
     parse.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
     parse.restype = ctypes.c_uint8
+    copy_config = compiled.copy_config
+    copy_config.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint,
+                            ctypes.c_void_p, ctypes.c_size_t]
+    copy_config.restype = ctypes.c_size_t
 
     def check(data, expected):
         buffer = ctypes.create_string_buffer(bytes(data))
@@ -64,6 +72,31 @@ with tempfile.TemporaryDirectory() as directory:
         struct.pack_into("<I", malformed, position, 0xffffffff)
         check(malformed, 0)
 
+    valid_config = bytearray(table(endpoint([2], config=b"endpoint", capabilities=b"dmic")))
+    wave_offset = 37 + 19 + 4 + len(b"endpoint") + 1
+    struct.pack_into("<I", valid_config, wave_offset + 4, 48000)
+    struct.pack_into("<H", valid_config, wave_offset + 14, 32)
+    output = ctypes.create_string_buffer(512)
+    raw = ctypes.create_string_buffer(bytes(valid_config))
+    assert copy_config(raw, len(valid_config), 2, output, len(output)) == 4
+    assert output.raw[:4] == b"dmic"
+    assert copy_config(raw, len(valid_config), 1, output, len(output)) == 0
+    assert copy_config(raw, len(valid_config), 2, output, 3) == 0
+    for length in range(len(valid_config)):
+        assert copy_config(raw, length, 2, output, len(output)) == 0
+
+    large_blob = bytes(range(256)) * 11 + bytes(range(232))
+    assert len(large_blob) == 3048
+    large_table = bytearray(table(endpoint([2], capabilities=large_blob)))
+    wave_offset = 37 + 19 + 4 + 1
+    struct.pack_into("<I", large_table, wave_offset + 4, 48000)
+    struct.pack_into("<H", large_table, wave_offset + 14, 32)
+    raw = ctypes.create_string_buffer(bytes(large_table))
+    output = ctypes.create_string_buffer(4016)
+    assert copy_config(raw, len(large_table), 2, output, len(output)) == 3048
+    assert output.raw[:3048] == large_blob
+    assert copy_config(raw, len(large_table), 2, output, 512) == 0
+
     harness = r"""
 #include <assert.h>
 #include <stdbool.h>
@@ -76,9 +109,9 @@ static int calls, errors[3], notices;
 static const char *attempts[3];
 static int
 sof_load_blob(struct sof_softc *sc, const char *name, const char *ext,
-    const char *subdir, int *blob)
+    int *blob)
 {
-    (void)sc; (void)ext; (void)subdir; (void)blob;
+    (void)sc; (void)ext; (void)blob;
     assert(calls < 3);
     attempts[calls] = name;
     return errors[calls++];

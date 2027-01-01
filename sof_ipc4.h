@@ -29,17 +29,127 @@
 #define SOF_IPC4_NOTIFY_TYPE_MASK	(0x1fU << SOF_IPC4_NOTIFY_TYPE_SHIFT)
 #define SOF_IPC4_NOTIFY_FW_READY	8U
 #define SOF_IPC4_MOD_LARGE_CONFIG_GET	3U
+#define SOF_IPC4_MOD_LARGE_CONFIG_SET	4U
+#define SOF_IPC4_VOLUME			0U
 #define SOF_IPC4_CONFIG_PARAM_SHIFT	20
 #define SOF_IPC4_CONFIG_SIZE_MASK	0x000fffffU
 #define SOF_IPC4_CONFIG_FINAL_BLOCK	(1U << 28)
 #define SOF_IPC4_CONFIG_INIT_BLOCK	(1U << 29)
 #define SOF_IPC4_BASE_FW_CONFIG		7U
 #define SOF_IPC4_BASE_HW_CONFIG		8U
+#define SOF_IPC4_BASE_MODULES_INFO	9U
+#define SOF_IPC4_GLB_CREATE_PIPELINE	17U
+#define SOF_IPC4_GLB_DELETE_PIPELINE	18U
+#define SOF_IPC4_GLB_SET_PIPELINE_STATE	19U
+#define SOF_IPC4_MOD_INIT_INSTANCE	0U
+#define SOF_IPC4_MOD_BIND		5U
+#define SOF_IPC4_MOD_UNBIND		6U
+#define SOF_IPC4_MOD_DELETE_INSTANCE	11U
+#define SOF_IPC4_PIPELINE_RESET		2U
+#define SOF_IPC4_PIPELINE_PAUSED		3U
+#define SOF_IPC4_PIPELINE_RUNNING	4U
+
+/* Size of struct sof_man_module; the reply is limited to one 4 KiB block. */
+#define SOF_IPC4_MODULE_ENTRY_SIZE	116U
+#define SOF_IPC4_MAX_FW_MODULES		35U
+#define SOF_IPC4_MAX_PIPELINES		32U
+#define SOF_IPC4_MAX_MODULES		48U
+#define SOF_IPC4_MAX_BINDINGS		48U
+#define SOF_IPC4_MAX_QUEUES		8U
+#define SOF_IPC4_NAME_SIZE		44U
+#define SOF_IPC4_BASE_CFG_SIZE		40U
+#define SOF_IPC4_COPIER_CFG_SIZE	84U
+#define SOF_IPC4_COPIER_NODE_ID_OFFSET	68U
+#define SOF_IPC4_INVALID_NODE_ID	0xffffffffU
+#define SOF_IPC4_DMA_HDA_HOST_OUTPUT	0U
+#define SOF_IPC4_DMA_HDA_HOST_INPUT	1U
+#define SOF_IPC4_DMA_HDA_LINK_OUTPUT	8U
+#define SOF_IPC4_DMA_HDA_LINK_INPUT	9U
+#define SOF_IPC4_DMA_DMIC_LINK_INPUT	11U
 
 enum sof_ipc4_message_kind {
 	SOF_IPC4_MESSAGE_OTHER,
 	SOF_IPC4_MESSAGE_FW_READY,
 	SOF_IPC4_MESSAGE_REPLY
+};
+
+struct sof_ipc4_fw_module {
+	uint8_t uuid[16];
+	char name[9];
+	uint16_t module_id;
+	uint16_t instance_max;
+	uint32_t type;
+};
+
+enum sof_ipc4_module_kind {
+	SOF_IPC4_COPIER_HOST,
+	SOF_IPC4_COPIER_DAI,
+	SOF_IPC4_COPIER_MODULE,
+	SOF_IPC4_GAIN,
+	SOF_IPC4_MIXIN,
+	SOF_IPC4_MIXOUT,
+	SOF_IPC4_PROCESS
+};
+
+struct sof_ipc4_format {
+	uint32_t rate;
+	uint32_t depth;
+	uint32_t ch_map;
+	uint32_t ch_cfg;
+	uint32_t interleaving;
+	uint32_t fmt_cfg;	/* channels | valid_bits << 8 | type << 16 */
+	uint32_t buffer_size;	/* IBS or OBS */
+};
+
+struct sof_ipc4_pipeline {
+	char name[SOF_IPC4_NAME_SIZE];
+	uint8_t id;
+	uint8_t priority;
+	uint8_t core_id;
+	uint8_t lp_mode;
+	uint32_t period_us;
+	uint32_t mem_pages;
+	uint8_t created;
+	uint8_t state;
+};
+
+struct sof_ipc4_module {
+	char name[SOF_IPC4_NAME_SIZE];
+	char dai_type[8];
+	uint8_t uuid[16];
+	char fw_name[9];
+	uint16_t module_id;
+	uint8_t instance_id;
+	uint8_t pipeline_id;
+	uint8_t kind;
+	uint8_t core_id;
+	uint32_t fw_type;
+	uint32_t cpc, is_pages;
+	uint32_t in_pins, out_pins;
+	uint32_t in_formats, out_formats;
+	uint32_t node_type, dai_index, direction, deep_buffer_ms;
+	uint32_t gain_init, curve_type, curve_duration;
+	/* First listed format of each direction; Stage 3B selects by stream. */
+	struct sof_ipc4_format in, out;
+	uint16_t param_bytes;
+	uint8_t param[SOF_IPC4_COPIER_CFG_SIZE];
+	uint16_t init_extra_bytes;
+	uint8_t init_extra[4096];
+	uint8_t initialized;
+	uint8_t bound;
+};
+
+struct sof_ipc4_binding {
+	uint8_t src, dst;	/* indexes into modules[] */
+	uint8_t src_queue, dst_queue;
+	uint8_t bound;
+};
+
+struct sof_ipc4_tplg {
+	unsigned pipeline_count, module_count, binding_count, skipped_routes;
+	struct sof_ipc4_pipeline pipelines[SOF_IPC4_MAX_PIPELINES];
+	struct sof_ipc4_module modules[SOF_IPC4_MAX_MODULES];
+	struct sof_ipc4_binding bindings[SOF_IPC4_MAX_BINDINGS];
 };
 
 struct sof_ipc4_tlv {
@@ -55,6 +165,17 @@ struct sof_ipc4_request {
 
 int sof_ipc4_base_config_request(uint32_t parameter,
     struct sof_ipc4_request *request);
+int sof_ipc4_parse_modules(const uint8_t *data, size_t size,
+    struct sof_ipc4_fw_module *modules, unsigned max, unsigned *count);
+int sof_ipc4_tplg_parse(const void *data, size_t size,
+    const struct sof_ipc4_fw_module *fw, unsigned fw_count,
+    struct sof_ipc4_tplg *tplg, const char **reason);
+int sof_ipc4_copier_set_dma_index(struct sof_ipc4_module *module,
+    unsigned index);
+int sof_ipc4_copier_set_gateway_node(struct sof_ipc4_module *module,
+	unsigned index, unsigned dma_type);
+int sof_ipc4_copier_set_gateway_config(struct sof_ipc4_module *module,
+	const void *config, size_t size);
 
 #ifdef _KERNEL
 struct sof_softc;

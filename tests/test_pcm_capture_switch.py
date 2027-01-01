@@ -7,7 +7,7 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parent.parent
 source = (root / "sof_pcm.c").read_text()
 start = source.index("static bool\nsof_pcm_want_hda(")
-end = source.index("\nstatic void\nsof_pcm_play_poll(", start)
+end = source.index("\nstatic void\nsof_pcm_ipc4_copy(", start)
 harness = r"""
 #include <assert.h>
 #include <stdbool.h>
@@ -15,6 +15,7 @@ harness = r"""
 #include <string.h>
 #define SOF_DMA_AUDIO_SIZE 32U
 #define SOF_DEFAULT_SAMPLE_RATE 48000U
+#define SOF_IPC_V4 4
 #define SOF_HDA_SD1_BASE 0xa0
 #define SOF_HDA_SD_LPIB 4
 #define BUS_DMASYNC_POSTREAD 1
@@ -27,6 +28,8 @@ struct sof_softc {
     bool hda_cap_ready;
     uint8_t *rec_hda_buf, *dma_kva;
     uint32_t dma_audio_off, hda_pos, dmic_pos;
+    int ipc_version;
+    void *dma_tag, *dma_map;
     struct { unsigned headset_mic_plugged; } codec;
     void *hda_cap_dma_tag, *hda_cap_dma_map;
 };

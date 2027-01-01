@@ -269,6 +269,8 @@ struct sof_softc {
 	int			ipc4_reply_error;
 	size_t			ipc4_reply_size;
 	uint8_t			ipc4_reply_data[4096];
+	uint32_t		ipc4_reply_status;
+	struct sof_ipc4_tplg	*ipc4_tplg;
 	struct cv		quiesce_cv;
 	struct sof_pcm_chan	*play_chan;
 	struct sof_pcm_chan	*rec_chan;
@@ -348,12 +350,20 @@ struct sof_softc {
 	bool			play_link_idv_was_set;
 	bool			play_host_proc_saved;
 	bool			play_host_proc_was_set;
+	bool			ipc4_capture_dma_prepared;
+	bool			ipc4_capture_dmic_running;
+	bool			ipc4_capture_hda_running;
+	uint32_t		ipc4_capture_pp_saved;
+	uint32_t		ipc4_capture_intctl_saved;
+	bus_size_t		ipc4_capture_link_off;
 
 	/* Firmware & Topology state */
 	struct sof_fw_blob	fw_blob;
 	struct sof_fw_blob	tplg_blob;
 	uint8_t			nhlt_dmic_channels;
 	uint8_t			nhlt_dmic_mask;
+	uint8_t			nhlt_dmic_config[4016];
+	size_t			nhlt_dmic_config_size;
 	uint32_t		ipc_inbox_off;
 	uint32_t		ipc_outbox_off;
 	uint32_t		ipc_debug_off;
@@ -454,5 +464,12 @@ int	sof_hda_codec_get_volume(struct sof_softc *sc, unsigned *left,
 	    unsigned *right);
 void	sof_dsp_dump_playback_trace(struct sof_softc *sc);
 void	sof_dsp_dump_trace_window(struct sof_softc *sc);
+int	sof_start_ipc4_playback_host(struct sof_softc *sc);
+int	sof_prepare_ipc4_playback_link(struct sof_softc *sc);
+int	sof_start_ipc4_playback_link(struct sof_softc *sc);
+int	sof_dsp_ipc4_capture_prepare(struct sof_softc *sc);
+int	sof_dsp_ipc4_capture_start_hosts(struct sof_softc *sc);
+int	sof_dsp_ipc4_capture_start_hda_link(struct sof_softc *sc);
+void	sof_dsp_ipc4_capture_stop(struct sof_softc *sc);
 
 #endif /* _SND_SOF_H_ */

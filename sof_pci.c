@@ -356,12 +356,8 @@ sof_attach(device_t dev)
 		device_printf(dev, "HDA codec CORB/RIRB init failed: %d\n", err);
 	else
 		(void)sof_hda_codec_probe(sc);
-	sof_dsp_hda_capture_diagnostic(sc);
-	if (sc->ipc_version == SOF_IPC_V4) {
-		sysctl_ctx_init(&sc->headset_sysctl_ctx);
-		device_printf(dev, "IPC4 diagnostic mode attached; PCM is not implemented\n");
-		return (0);
-	}
+	if (sc->ipc_version != SOF_IPC_V4)
+		sof_dsp_hda_capture_diagnostic(sc);
 
 	err = sof_pcm_attach(sc);
 	if (err != 0) {
@@ -384,8 +380,10 @@ sof_attach(device_t dev)
 		goto fail;
 	}
 
-	device_printf(dev, "SOF IPC3 v" SND_INTEL_SOF_VERSION
-	    " attached (DMIC capture + playback ready)\n");
+	device_printf(dev, "SOF IPC%u v" SND_INTEL_SOF_VERSION
+	    " attached (%s)\n", (unsigned)sc->ipc_version,
+	    sc->ipc_version == SOF_IPC_V4 ? "playback ready" :
+	    "DMIC capture + playback ready");
 	return (0);
 
 fail:

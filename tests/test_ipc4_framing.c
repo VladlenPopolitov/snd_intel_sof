@@ -11,6 +11,7 @@ main(void)
 	    2, 0, 0, 0, 0, 0, 0, 0 };
 	struct sof_ipc4_tlv tlv;
 	struct sof_ipc4_request request;
+	assert(SOF_IPC4_PIPELINE_RESET == 2U);
 	size_t offset;
 
 	assert(SOF_IPC4_HIPCTDD == SOF_IPC4_HIPCTDR + 8);

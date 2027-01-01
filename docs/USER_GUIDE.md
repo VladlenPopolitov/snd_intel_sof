@@ -56,7 +56,7 @@ See [DMIC topology selection and fallback](DMIC_TOPOLOGY.md) for channel detecti
 
 ### Example of the Firmware Install
 
-These are examples found in a local sof-bin checkout, not a complete upstream compatibility list or minimum-version guarantee. Audio support currently uses IPC3 and a specific HDA/DMIC topology; IPC4 is diagnostic-only. A firmware filename alone does not establish hardware support; use upstream release notes and the platform's matching topology.
+These are examples found in a local sof-bin checkout, not a complete upstream compatibility list or minimum-version guarantee. IPC3 supports the HDA/DMIC topology; IPC4 playback is experimental and currently limited to the instantiated HDA playback graph. A firmware filename alone does not establish hardware support; use upstream release notes and the platform's matching topology.
 
 For the tested Tiger Lake setup, clone the pinned firmware release and copy the matching IPC3 inputs:
 
@@ -72,7 +72,7 @@ make
 
 If the destination files already exist, compare them before replacing them. The driver first requests the base name through firmware(9); for IPC3 raw files it then checks `/boot/firmware/ipc3/`, `/boot/firmware/`, and `/boot/firmware/intel/sof/` (or `sof-tplg/` for topology). Raw files must be regular files between 1 byte and 16 MiB. Tunable overrides are simple base names without paths or extensions.
 
-The read-only `hw.snd_intel_sof.ipc` setting is a loader tunable: `auto` (the default) selects IPC3 on supported controllers, and `ipc3` explicitly selects IPC3. `ipc4` is reserved for development: it checks firmware(9), then `/boot/firmware/ipc4/` and `/boot/firmware/intel/sof-ipc4/` (or `sof-ipc4-tplg/`), boots firmware and queries its configuration. IPC4 diagnostic mode does not provide PCM playback or capture and does not support device suspend. Firmware(9) registration names are shared between protocols; a registered image still takes precedence over raw files. Change the setting before loading the module.
+The read-only `hw.snd_intel_sof.ipc` setting is a loader tunable: `auto` (the default) selects IPC3 on supported controllers, and `ipc3` explicitly selects IPC3. `ipc4` is reserved for development: it checks firmware(9), then `/boot/firmware/ipc4/` and `/boot/firmware/intel/sof-ipc4/` (or `sof-ipc4-tplg/`), boots firmware and queries its configuration. IPC4 exposes experimental playback only; capture, capture gain and device suspend are not implemented. Firmware(9) registration names are shared between protocols; a registered image still takes precedence over raw files. Change the setting before loading the module.
 
 To override automatic topology selection or the default firmware filename, specify the base name without directory paths or extensions before loading the driver:
 

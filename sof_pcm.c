@@ -35,6 +35,9 @@ struct sof_pcm_chan {
 	uint32_t		base_pos;
 	uint32_t		poll_ticks;
 	uint32_t		poll_generation;
+	uint8_t			*play_buffer;
+	uint32_t		play_clean_pos;
+	uint32_t		play_hw_pos;
 	uint8_t			*rec_buffer;
 	uint32_t		rec_source_pos;
 	uint32_t		rec_write_pos;
@@ -122,6 +125,8 @@ sof_pcm_capture_update(struct sof_pcm_chan *ch)
 	if (want_hda)
 		bus_dmamap_sync(sc->hda_cap_dma_tag, sc->hda_cap_dma_map,
 		    BUS_DMASYNC_POSTREAD);
+	else if (sc->ipc_version == SOF_IPC_V4)
+		bus_dmamap_sync(sc->dma_tag, sc->dma_map, BUS_DMASYNC_POSTREAD);
 	remaining = (position + SOF_DMA_AUDIO_SIZE - ch->rec_source_pos) %
 	    SOF_DMA_AUDIO_SIZE;
 	while (remaining != 0) {
@@ -133,6 +138,45 @@ sof_pcm_capture_update(struct sof_pcm_chan *ch)
 		ch->rec_write_pos = (ch->rec_write_pos + chunk) % SOF_DMA_AUDIO_SIZE;
 		remaining -= chunk;
 	}
+}
+
+static void
+sof_pcm_ipc4_copy(struct sof_pcm_chan *ch, uint32_t offset, uint32_t count,
+    bool clear)
+{
+	uint8_t *dma;
+	uint32_t dst, chunk;
+
+	dma = sof_dsp_playback_buffer(ch->sc);
+	while (count != 0) {
+		dst = (ch->base_pos + offset) % ch->bufsize;
+		chunk = MIN(count, ch->bufsize - offset);
+		chunk = MIN(chunk, ch->bufsize - dst);
+		if (clear)
+			memset(dma + dst, 0, chunk);
+		else
+			memcpy(dma + dst, ch->play_buffer + offset, chunk);
+		offset = (offset + chunk) % ch->bufsize;
+		count -= chunk;
+	}
+}
+
+static void
+sof_pcm_ipc4_refill(struct sof_pcm_chan *ch)
+{
+	uint32_t position, count;
+
+	mtx_assert(&ch->sc->mtx, MA_OWNED);
+	if (!ch->running || ch->play_buffer == NULL)
+		return;
+	position = ch->play_hw_pos;
+	count = (position + ch->bufsize - ch->play_clean_pos) % ch->bufsize;
+	sof_pcm_ipc4_copy(ch, ch->play_clean_pos, count, true);
+	ch->play_clean_pos = position;
+	sof_pcm_ipc4_copy(ch, sndbuf_getreadyptr(ch->buffer),
+	    sndbuf_getready(ch->buffer), false);
+	bus_dmamap_sync(ch->sc->play_dma_tag, ch->sc->play_dma_map,
+	    BUS_DMASYNC_PREWRITE);
 }
 
 static void
@@ -252,11 +296,15 @@ sof_chan_init(kobj_t obj, void *devinfo, struct snd_dbuf *b,
 
 	callout_init_mtx(&ch->poll_callout, &sc->mtx, 0);
 
+	if (dir == PCMDIR_PLAY && sc->ipc_version == SOF_IPC_V4)
+		ch->play_buffer = malloc(SOF_DMA_AUDIO_SIZE, M_DEVBUF, M_WAITOK | M_ZERO);
 	if (dir == PCMDIR_REC)
 		ch->rec_buffer = malloc(SOF_DMA_AUDIO_SIZE, M_DEVBUF, M_WAITOK | M_ZERO);
-	ring_kva = (dir == PCMDIR_PLAY) ? sof_dsp_playback_buffer(sc) :
+	ring_kva = (dir == PCMDIR_PLAY) ?
+	    (ch->play_buffer != NULL ? ch->play_buffer : sof_dsp_playback_buffer(sc)) :
 	    ch->rec_buffer;
 	if (sndbuf_setup(ch->buffer, ring_kva, SOF_DMA_AUDIO_SIZE) != 0) {
+		free(ch->play_buffer, M_DEVBUF);
 		free(ch->rec_buffer, M_DEVBUF);
 		free(ch, M_DEVBUF);
 		return (NULL);
@@ -289,6 +337,7 @@ sof_chan_free(kobj_t obj, void *data)
 	mtx_unlock(&ch->sc->mtx);
 
 	callout_drain(&ch->poll_callout);
+	free(ch->play_buffer, M_DEVBUF);
 	free(ch->rec_buffer, M_DEVBUF);
 	free(ch, M_DEVBUF);
 	return (0);
@@ -353,6 +402,14 @@ sof_chan_trigger(kobj_t obj, void *data, int go)
 	struct sof_softc *sc = ch->sc;
 	int err;
 
+	if (go == PCMTRIG_EMLDMAWR && ch->direction == PCMDIR_PLAY &&
+	    sc->ipc_version == SOF_IPC_V4) {
+		mtx_lock(&sc->mtx);
+		if (!sc->suspended)
+			sof_pcm_ipc4_refill(ch);
+		mtx_unlock(&sc->mtx);
+		return (0);
+	}
 	if (!PCMTRIG_COMMON(go))
 		return (0);
 	if (!sof_pcm_op_enter(sc)) {
@@ -381,7 +438,11 @@ sof_chan_trigger(kobj_t obj, void *data, int go)
 				if (err != 0)
 					break;
 				mtx_lock(&sc->mtx);
-				ch->base_pos = 0;
+				ch->base_pos = sc->ipc_version == SOF_IPC_V4 ?
+				    sof_dsp_playback_rawpos(sc) : 0;
+				ch->base_pos -= ch->base_pos % ch->frame_bytes;
+				ch->play_clean_pos = 0;
+				ch->play_hw_pos = 0;
 				ch->poll_generation++;
 				ch->running = true;
 				callout_reset(&ch->poll_callout,
@@ -445,6 +506,11 @@ sof_chan_getptr(kobj_t obj, void *data)
 		bus_dmamap_sync(ch->sc->play_dma_tag, ch->sc->play_dma_map,
 		    BUS_DMASYNC_PREWRITE);
 		raw_pos = sof_dsp_playback_rawpos(ch->sc) % ch->bufsize;
+		if (ch->sc->ipc_version == SOF_IPC_V4) {
+			raw_pos = (raw_pos + ch->bufsize - ch->base_pos) % ch->bufsize;
+			raw_pos -= raw_pos % ch->frame_bytes;
+			ch->play_hw_pos = raw_pos;
+		}
 		sof_pcm_op_exit(ch->sc);
 		return (raw_pos);
 	}
@@ -586,9 +652,13 @@ sof_mixer_init(struct snd_mixer *m)
 	struct sof_softc *sc = mix_getdevinfo(m);
 	unsigned left, right;
 
-	mix_setdevs(m, SOUND_MASK_MIC | SOUND_MASK_RECLEV | SOUND_MASK_PCM |
+	mix_setdevs(m, (sc->dmic_streaming ? SOUND_MASK_MIC | SOUND_MASK_RECLEV : 0) |
+	    SOUND_MASK_PCM |
 	    (sc->codec.volume_available ? SOUND_MASK_VOLUME : 0));
-	mix_setrecdevs(m, SOUND_MASK_MIC);
+	mix_setrecdevs(m, sc->dmic_streaming ? SOUND_MASK_MIC : 0);
+	if (sc->ipc_version == SOF_IPC_V4 && sc->dmic_streaming)
+		sof_hda_codec_set_mic_gain(sc, sc->saved_mic_left,
+		    sc->saved_mic_right);
 	if (sof_hda_codec_get_volume(sc, &left, &right) == 0)
 		SOF_DBG(sc, "codec DAC master gain readback: %u:%u\n",
 		    left, right);
@@ -665,8 +735,11 @@ int
 sof_pcm_attach(struct sof_softc *sc)
 {
 	char status[SND_STATUSLEN];
+	bool capture_ready;
 
-	if (!sc->dmic_pipe_ready || !sc->dmic_streaming)
+	capture_ready = sc->dmic_pipe_ready && sc->dmic_streaming;
+	if (!capture_ready && (sc->ipc_version != SOF_IPC_V4 ||
+	    !sc->play_pipe_ready || sof_dsp_playback_buffer(sc) == NULL))
 		return (ENXIO);
 
 #if __FreeBSD_version >= 1500027
@@ -679,7 +752,7 @@ sof_pcm_attach(struct sof_softc *sc)
 #if __FreeBSD_version < 1500027
 	if (pcm_register(sc->dev, sc,
 	    (sc->play_pipe_ready && sof_dsp_playback_buffer(sc) != NULL) ? 1 : 0,
-	    1) != 0) {
+	    capture_ready ? 1 : 0) != 0) {
 		device_printf(sc->dev, "pcm_register failed\n");
 		return (ENXIO);
 	}
@@ -688,7 +761,8 @@ sof_pcm_attach(struct sof_softc *sc)
 	if (sc->play_pipe_ready && sof_dsp_playback_buffer(sc) != NULL &&
 	    pcm_addchan(sc->dev, PCMDIR_PLAY, &sof_chan_class, sc) != 0)
 		device_printf(sc->dev, "playback channel initialization failed\n");
-	pcm_addchan(sc->dev, PCMDIR_REC, &sof_chan_class, sc);
+	if (capture_ready)
+		pcm_addchan(sc->dev, PCMDIR_REC, &sof_chan_class, sc);
 
 	snprintf(status, sizeof(status), "on %s (%s)",
 	    device_get_nameunit(device_get_parent(sc->dev)),
