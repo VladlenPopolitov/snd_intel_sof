@@ -72,4 +72,4 @@ Use `sudo service snd_intel_sof stop` to return the controller to `snd_hda`. The
 
 ## License and Release Notes
 
-Copyright (c) 2026 Vladlen Popolitov. The project is distributed under the [BSD-2-Clause](LICENSE) license. The SOF upstream `vendor/ipc/` headers retain their individual BSD-3-Clause notices and are not relicensed by the project license; other third-party files and firmware retain their own licenses.
+Copyright (c) 2026 Vladlen Popolitov. The project is distributed under the [BSD-2-Clause](LICENSE) license. The SOF headers under `vendor/ipc/`, `vendor/ipc3/`, `vendor/ipc4/`, and `vendor/module/` retain their upstream BSD-3-Clause notices from revision `b40b22c8d`; the ACE mailbox header is retained under `vendor/ipc4/ace/`. `vendor/ipc/compress_params.h` retains its separate upstream license. Vendored notices are not replaced by the project license; other third-party files and firmware retain their own licenses.

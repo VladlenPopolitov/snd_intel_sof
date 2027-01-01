@@ -9,6 +9,17 @@
 #include <stdint.h>
 #endif
 
+#include <ipc4/base_fw.h>
+#include <ipc4/error_status.h>
+#include <ipc4/gateway.h>
+#include <ipc4/header.h>
+#include <ipc4/module.h>
+#include <ipc4/notification.h>
+#include <ipc4/peak_volume.h>
+#include <ipc4/pipeline.h>
+#include <module/ipc4/base-config.h>
+
+/* Tiger Lake BAR4 IPC register offsets; these are platform MMIO, not ABI opcodes. */
 #define SOF_IPC4_HIPCTDR		0xc0U
 #define SOF_IPC4_HIPCTDA		0xc4U
 #define SOF_IPC4_HIPCTDD		0xc8U
@@ -19,54 +30,17 @@
 #define SOF_IPC4_ADSPIC		0x08U
 #define SOF_IPC4_IRQ_BITS		3U
 
-#define SOF_IPC4_TARGET_MODULE		(1U << 30)
-#define SOF_IPC4_REPLY			(1U << 29)
-#define SOF_IPC4_TYPE_SHIFT		24
-#define SOF_IPC4_TYPE_MASK		(0x1fU << SOF_IPC4_TYPE_SHIFT)
-#define SOF_IPC4_STATUS_MASK		0x00ffffffU
-#define SOF_IPC4_GLB_NOTIFICATION	27U
-#define SOF_IPC4_NOTIFY_TYPE_SHIFT	16
-#define SOF_IPC4_NOTIFY_TYPE_MASK	(0x1fU << SOF_IPC4_NOTIFY_TYPE_SHIFT)
-#define SOF_IPC4_NOTIFY_FW_READY	8U
-#define SOF_IPC4_MOD_LARGE_CONFIG_GET	3U
-#define SOF_IPC4_MOD_LARGE_CONFIG_SET	4U
-#define SOF_IPC4_VOLUME			0U
-#define SOF_IPC4_CONFIG_PARAM_SHIFT	20
-#define SOF_IPC4_CONFIG_SIZE_MASK	0x000fffffU
-#define SOF_IPC4_CONFIG_FINAL_BLOCK	(1U << 28)
-#define SOF_IPC4_CONFIG_INIT_BLOCK	(1U << 29)
-#define SOF_IPC4_BASE_FW_CONFIG		7U
-#define SOF_IPC4_BASE_HW_CONFIG		8U
-#define SOF_IPC4_BASE_MODULES_INFO	9U
-#define SOF_IPC4_GLB_CREATE_PIPELINE	17U
-#define SOF_IPC4_GLB_DELETE_PIPELINE	18U
-#define SOF_IPC4_GLB_SET_PIPELINE_STATE	19U
-#define SOF_IPC4_MOD_INIT_INSTANCE	0U
-#define SOF_IPC4_MOD_BIND		5U
-#define SOF_IPC4_MOD_UNBIND		6U
-#define SOF_IPC4_MOD_DELETE_INSTANCE	11U
-#define SOF_IPC4_PIPELINE_RESET		2U
-#define SOF_IPC4_PIPELINE_PAUSED		3U
-#define SOF_IPC4_PIPELINE_RUNNING	4U
-
 /* Size of struct sof_man_module; the reply is limited to one 4 KiB block. */
 #define SOF_IPC4_MODULE_ENTRY_SIZE	116U
 #define SOF_IPC4_MAX_FW_MODULES		35U
-#define SOF_IPC4_MAX_PIPELINES		32U
 #define SOF_IPC4_MAX_MODULES		48U
 #define SOF_IPC4_MAX_BINDINGS		48U
-#define SOF_IPC4_MAX_QUEUES		8U
 #define SOF_IPC4_NAME_SIZE		44U
-#define SOF_IPC4_BASE_CFG_SIZE		40U
-#define SOF_IPC4_COPIER_CFG_SIZE	84U
-#define SOF_IPC4_COPIER_NODE_ID_OFFSET	68U
-#define SOF_IPC4_INVALID_NODE_ID	0xffffffffU
-#define SOF_IPC4_DMA_HDA_HOST_OUTPUT	0U
-#define SOF_IPC4_DMA_HDA_HOST_INPUT	1U
-#define SOF_IPC4_DMA_HDA_LINK_OUTPUT	8U
-#define SOF_IPC4_DMA_HDA_LINK_INPUT	9U
-#define SOF_IPC4_DMA_DMIC_LINK_INPUT	11U
-
+#define SOF_IPC4_BASE_CFG_SIZE		sizeof(struct ipc4_base_module_cfg)
+#define SOF_IPC4_COPIER_NODE_ID_OFFSET	(sizeof(struct ipc4_base_module_cfg) + \
+	    sizeof(struct ipc4_audio_format) + sizeof(uint32_t))
+#define SOF_IPC4_COPIER_CFG_SIZE	(SOF_IPC4_COPIER_NODE_ID_OFFSET + \
+	    4U * sizeof(uint32_t))
 enum sof_ipc4_message_kind {
 	SOF_IPC4_MESSAGE_OTHER,
 	SOF_IPC4_MESSAGE_FW_READY,
@@ -147,7 +121,7 @@ struct sof_ipc4_binding {
 
 struct sof_ipc4_tplg {
 	unsigned pipeline_count, module_count, binding_count, skipped_routes;
-	struct sof_ipc4_pipeline pipelines[SOF_IPC4_MAX_PIPELINES];
+	struct sof_ipc4_pipeline pipelines[IPC4_MAX_PPL_COUNT];
 	struct sof_ipc4_module modules[SOF_IPC4_MAX_MODULES];
 	struct sof_ipc4_binding bindings[SOF_IPC4_MAX_BINDINGS];
 };
@@ -220,13 +194,18 @@ sof_ipc4_tlv_next(const uint8_t *data, size_t size, size_t *offset,
 static inline enum sof_ipc4_message_kind
 sof_ipc4_classify(uint32_t primary)
 {
-	if ((primary & SOF_IPC4_REPLY) != 0)
+	struct ipc4_message_reply reply;
+	struct ipc4_message_request request;
+	union ipc4_notification_header notification;
+
+	reply.primary.dat = primary;
+	request.primary.dat = primary;
+	if (reply.primary.r.rsp == SOF_IPC4_MESSAGE_DIR_MSG_REPLY)
 		return (SOF_IPC4_MESSAGE_REPLY);
-	if ((primary & SOF_IPC4_TARGET_MODULE) == 0 &&
-	    (primary & SOF_IPC4_TYPE_MASK) ==
-	    (SOF_IPC4_GLB_NOTIFICATION << SOF_IPC4_TYPE_SHIFT) &&
-	    (primary & SOF_IPC4_NOTIFY_TYPE_MASK) ==
-	    (SOF_IPC4_NOTIFY_FW_READY << SOF_IPC4_NOTIFY_TYPE_SHIFT))
+	notification.dat = primary;
+	if (request.primary.r.msg_tgt == SOF_IPC4_MESSAGE_TARGET_FW_GEN_MSG &&
+	    request.primary.r.type == SOF_IPC4_GLB_NOTIFICATION &&
+	    notification.r.notif_type == SOF_IPC4_NOTIFY_FW_READY)
 		return (SOF_IPC4_MESSAGE_FW_READY);
 	return (SOF_IPC4_MESSAGE_OTHER);
 }

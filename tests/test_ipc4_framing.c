@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "../sof_ipc4.h"
 
@@ -9,39 +10,53 @@ main(void)
 	uint32_t notification, primary, extension;
 	const uint8_t tuples[] = { 0xff, 1, 0, 0, 0, 3, 0, 0, 0, 9, 8, 7,
 	    2, 0, 0, 0, 0, 0, 0, 0 };
+	struct ipc4_module_large_config expected;
+	union ipc4_notification_header notification_header;
 	struct sof_ipc4_tlv tlv;
 	struct sof_ipc4_request request;
-	assert(SOF_IPC4_PIPELINE_RESET == 2U);
 	size_t offset;
 
+	assert(SOF_IPC4_PIPELINE_STATE_RESET == 2U);
 	assert(SOF_IPC4_HIPCTDD == SOF_IPC4_HIPCTDR + 8);
 	assert(SOF_IPC4_HIPCIDD == SOF_IPC4_HIPCIDR + 8);
 	assert(SOF_IPC4_HIPCTDA == SOF_IPC4_HIPCTDR + 4);
 	assert(SOF_IPC4_HIPCIDA == SOF_IPC4_HIPCIDR + 4);
-	notification = (SOF_IPC4_GLB_NOTIFICATION << SOF_IPC4_TYPE_SHIFT) |
-	    (SOF_IPC4_NOTIFY_FW_READY << SOF_IPC4_NOTIFY_TYPE_SHIFT);
-	assert(notification == 0x1b080000U);
-	assert((notification & SOF_IPC4_TYPE_MASK) >> SOF_IPC4_TYPE_SHIFT == 27);
-	assert((notification & SOF_IPC4_NOTIFY_TYPE_MASK) >>
-	    SOF_IPC4_NOTIFY_TYPE_SHIFT == 8);
+	memset(&notification_header, 0, sizeof(notification_header));
+	notification_header.r.type = SOF_IPC4_GLB_NOTIFICATION;
+	notification_header.r.notif_type = SOF_IPC4_NOTIFY_FW_READY;
+	notification = notification_header.dat;
+	assert(notification == SOF_IPC4_FW_READY);
+	assert(notification_header.r.type == SOF_IPC4_GLB_NOTIFICATION);
+	assert(notification_header.r.notif_type == SOF_IPC4_NOTIFY_FW_READY);
 	assert(sof_ipc4_classify(notification) == SOF_IPC4_MESSAGE_FW_READY);
-	assert(sof_ipc4_classify(notification | 0x80000000U) == SOF_IPC4_MESSAGE_FW_READY);
-	assert(sof_ipc4_classify(notification | SOF_IPC4_REPLY) == SOF_IPC4_MESSAGE_REPLY);
-	assert(sof_ipc4_classify(notification | SOF_IPC4_TARGET_MODULE) == SOF_IPC4_MESSAGE_OTHER);
-	assert(sof_ipc4_classify(notification ^ (1U << SOF_IPC4_NOTIFY_TYPE_SHIFT)) ==
+	notification_header.r._reserved_0 = 1;
+	assert(sof_ipc4_classify(notification_header.dat) == SOF_IPC4_MESSAGE_FW_READY);
+	notification_header.r._reserved_0 = 0;
+	notification_header.r.rsp = SOF_IPC4_MESSAGE_DIR_MSG_REPLY;
+	assert(sof_ipc4_classify(notification_header.dat) == SOF_IPC4_MESSAGE_REPLY);
+	notification_header.r.rsp = SOF_IPC4_MESSAGE_DIR_MSG_REQUEST;
+	notification_header.r.msg_tgt = SOF_IPC4_MESSAGE_TARGET_MODULE_MSG;
+	assert(sof_ipc4_classify(notification_header.dat) == SOF_IPC4_MESSAGE_OTHER);
+	notification_header.r.msg_tgt = SOF_IPC4_MESSAGE_TARGET_FW_GEN_MSG;
+	notification_header.r.notif_type ^= 1U;
+	assert(sof_ipc4_classify(notification_header.dat) ==
 	    SOF_IPC4_MESSAGE_OTHER);
-	primary = SOF_IPC4_TARGET_MODULE |
-	    (SOF_IPC4_MOD_LARGE_CONFIG_GET << SOF_IPC4_TYPE_SHIFT);
-	extension = (SOF_IPC4_BASE_FW_CONFIG << SOF_IPC4_CONFIG_PARAM_SHIFT) |
-	    SOF_IPC4_CONFIG_INIT_BLOCK | SOF_IPC4_CONFIG_FINAL_BLOCK;
+	memset(&expected, 0, sizeof(expected));
+	expected.primary.r.type = SOF_IPC4_MOD_LARGE_CONFIG_GET;
+	expected.primary.r.msg_tgt = SOF_IPC4_MESSAGE_TARGET_MODULE_MSG;
+	expected.extension.r.large_param_id = IPC4_FW_CONFIG;
+	expected.extension.r.init_block = 1;
+	expected.extension.r.final_block = 1;
+	primary = expected.primary.dat;
+	extension = expected.extension.dat;
 	assert(primary == 0x43000000U);
 	assert(extension == 0x30700000U);
-	assert(sof_ipc4_base_config_request(SOF_IPC4_BASE_FW_CONFIG, &request) == 0);
+	assert(sof_ipc4_base_config_request(IPC4_FW_CONFIG, &request) == 0);
 	assert(request.primary == primary && request.extension == extension);
-	assert(sof_ipc4_base_config_request(SOF_IPC4_BASE_HW_CONFIG, &request) == 0);
+	assert(sof_ipc4_base_config_request(IPC4_HW_CONFIG_GET, &request) == 0);
 	assert(request.primary == primary && request.extension == 0x30800000U);
 	assert(sof_ipc4_base_config_request(0, &request) == -1);
-	assert(sof_ipc4_base_config_request(SOF_IPC4_BASE_FW_CONFIG, NULL) == -1);
+	assert(sof_ipc4_base_config_request(IPC4_FW_CONFIG, NULL) == -1);
 	offset = 0;
 	assert(sof_ipc4_tlv_next(tuples + 1, sizeof(tuples) - 1, &offset, &tlv) == 1);
 	assert(tlv.type == 1 && tlv.length == 3 && tlv.data[2] == 7);

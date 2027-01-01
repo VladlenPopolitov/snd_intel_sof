@@ -26,15 +26,20 @@
 
 #include <stdint.h>
 
+#ifndef ipc_from_hdr
 #define ipc_from_hdr(x) ((struct sof_ipc_cmd_hdr *)x)
+#endif
 
 /**
  * \brief Generic message header. IPC MAJOR 3 version.
  * All IPC3 messages use this header as abstraction
  * to platform specific calls.
  */
+#ifndef SOF_IPC_CMD_HDR_DEFINED
+#define SOF_IPC_CMD_HDR_DEFINED
 struct ipc_cmd_hdr {
 	uint32_t dat[2];
 };
+#endif
 
 #endif

@@ -1,4 +1,3 @@
-#include "sof_ipc4.h"
 #ifdef _KERNEL
 #include <sys/systm.h>
 #include "sof.h"
@@ -6,6 +5,7 @@
 #include <errno.h>
 #include <string.h>
 #endif
+#include "sof_ipc4.h"
 
 #define TPLG_MAGIC		0x41536F43U
 #define TPLG_ABI		5U
@@ -39,14 +39,24 @@ struct sof_ipc4_widget {
 int
 sof_ipc4_base_config_request(uint32_t parameter, struct sof_ipc4_request *request)
 {
-	if (request == NULL || (parameter != SOF_IPC4_BASE_FW_CONFIG &&
-	    parameter != SOF_IPC4_BASE_HW_CONFIG &&
-	    parameter != SOF_IPC4_BASE_MODULES_INFO))
+	struct ipc4_module_large_config message;
+	struct ipc4_message_request envelope;
+
+	if (request == NULL || (parameter != IPC4_FW_CONFIG &&
+	    parameter != IPC4_HW_CONFIG_GET &&
+	    parameter != IPC4_MODULES_INFO_GET))
 		return (-1);
-	request->primary = SOF_IPC4_TARGET_MODULE |
-	    (SOF_IPC4_MOD_LARGE_CONFIG_GET << SOF_IPC4_TYPE_SHIFT);
-	request->extension = (parameter << SOF_IPC4_CONFIG_PARAM_SHIFT) |
-	    SOF_IPC4_CONFIG_INIT_BLOCK | SOF_IPC4_CONFIG_FINAL_BLOCK;
+	memset(&message, 0, sizeof(message));
+	message.primary.r.type = SOF_IPC4_MOD_LARGE_CONFIG_GET;
+	message.primary.r.msg_tgt = SOF_IPC4_MESSAGE_TARGET_MODULE_MSG;
+	message.extension.r.large_param_id = (uint32_t)parameter;
+	message.extension.r.init_block = 1;
+	message.extension.r.final_block = 1;
+	memset(&envelope, 0, sizeof(envelope));
+	envelope.primary.dat = message.primary.dat;
+	envelope.extension.dat = message.extension.dat;
+	request->primary = envelope.primary.dat;
+	request->extension = envelope.extension.dat;
 	return (0);
 }
 
@@ -277,7 +287,7 @@ sof_ipc4_build_param(struct sof_ipc4_module *m)
 		m->param_bytes = 64;
 	} else if (m->kind <= SOF_IPC4_COPIER_MODULE) {
 		sof_ipc4_put_format(m->param + 40, &m->out);
-		node = SOF_IPC4_INVALID_NODE_ID;
+			node = IPC4_INVALID_NODE_ID;
 		dma_size = 0;
 		if (m->kind != SOF_IPC4_COPIER_MODULE) {
 			node = m->node_type << 8;
@@ -334,45 +344,40 @@ sof_ipc4_copier_set_dma_index(struct sof_ipc4_module *module, unsigned index)
 {
 	return (sof_ipc4_copier_set_gateway_node(module, index,
 	    module != NULL && module->kind == SOF_IPC4_COPIER_DAI ?
-	    SOF_IPC4_DMA_HDA_LINK_OUTPUT : SOF_IPC4_DMA_HDA_HOST_OUTPUT));
+	    ipc4_hda_link_output_class : ipc4_hda_host_output_class));
 }
 
 static int
 sof_ipc4_add_pipeline(struct sof_ipc4_tplg *tplg,
-    const struct sof_ipc4_widget *w, uint32_t index)
+	const struct sof_ipc4_widget *w, uint32_t index)
 {
-	struct sof_ipc4_pipeline *p;
 	uint32_t core;
-	unsigned i;
-
 	core = w->sched_core != 0 ? w->sched_core : w->m.core_id;
-	if (tplg->pipeline_count == SOF_IPC4_MAX_PIPELINES || index >= 0xff ||
-	    w->priority > 7 || core > 15 || w->lp_mode > 1)
+	if (tplg->pipeline_count == IPC4_MAX_PPL_COUNT || index >= 0xff ||
+		w->priority > 7 || core > 15 || w->lp_mode > 1)
 		return (EINVAL);
-	for (i = 0; i < tplg->pipeline_count; i++)
+	for (unsigned i = 0; i < tplg->pipeline_count; i++)
 		if (tplg->pipelines[i].id == index)
 			return (EINVAL);
-	p = &tplg->pipelines[tplg->pipeline_count++];
+	struct sof_ipc4_pipeline *p = &tplg->pipelines[tplg->pipeline_count++];
 	memcpy(p->name, w->m.name, sizeof(p->name));
 	p->id = (uint8_t)index;
 	p->priority = (uint8_t)w->priority;
 	p->core_id = (uint8_t)core;
 	p->lp_mode = (uint8_t)w->lp_mode;
-	/* IPC4 low-latency pipelines tick at 1 ms unless the topology says so. */
 	p->period_us = w->period != 0 ? w->period : 1000;
 	return (0);
 }
 
 static int
 sof_ipc4_add_module(struct sof_ipc4_tplg *tplg, struct sof_ipc4_widget *w,
-    uint32_t widget_id, uint32_t index, const struct sof_ipc4_fw_module *fw,
-    unsigned fw_count, const char **reason)
+	uint32_t widget_id, uint32_t index, const struct sof_ipc4_fw_module *fw,
+	unsigned fw_count, const char **reason)
 {
 	struct sof_ipc4_module *m;
 	unsigned i, instance;
-
 	if (tplg->module_count == SOF_IPC4_MAX_MODULES || index >= 0xff ||
-	    w->m.core_id > 15 || w->m.in_formats == 0) {
+		w->m.core_id > 15 || w->m.in_formats == 0) {
 		*reason = "module limits or missing input format";
 		return (EINVAL);
 	}
@@ -406,11 +411,11 @@ sof_ipc4_add_module(struct sof_ipc4_tplg *tplg, struct sof_ipc4_widget *w,
 		return (EINVAL);
 	}
 	if ((w->m.kind <= SOF_IPC4_COPIER_MODULE && w->m.out_formats == 0) ||
-	    ((w->m.kind == SOF_IPC4_COPIER_HOST ||
-	    w->m.kind == SOF_IPC4_COPIER_DAI) &&
-	    (!w->has_node_type || w->m.node_type > 0x1f ||
-	    w->m.deep_buffer_ms > 1000 || w->m.in.buffer_size > 65536 ||
-	    w->m.out.buffer_size > 65536))) {
+		((w->m.kind == SOF_IPC4_COPIER_HOST ||
+		w->m.kind == SOF_IPC4_COPIER_DAI) &&
+		(!w->has_node_type || w->m.node_type > 0x1f ||
+		w->m.deep_buffer_ms > 1000 || w->m.in.buffer_size > 65536 ||
+		w->m.out.buffer_size > 65536))) {
 		*reason = "incomplete copier";
 		return (EINVAL);
 	}
@@ -560,8 +565,8 @@ sof_ipc4_parse_routes(const uint8_t *data, size_t offset, size_t end,
 		}
 		*reason = "binding or queue limit exceeded";
 		if (tplg->binding_count == SOF_IPC4_MAX_BINDINGS || src == dst ||
-		    src_queue >= SOF_IPC4_MAX_QUEUES ||
-		    dst_queue >= SOF_IPC4_MAX_QUEUES ||
+		    src_queue >= (1U << SOF_IPC4_SRC_QUEUE_ID_BITFIELD_SIZE) ||
+		    dst_queue >= (1U << SOF_IPC4_DST_QUEUE_ID_BITFIELD_SIZE) ||
 		    (tplg->modules[src].out_pins != 0 &&
 		    src_queue >= tplg->modules[src].out_pins) ||
 		    (tplg->modules[dst].in_pins != 0 &&
@@ -662,6 +667,9 @@ sof_ipc4_intr(struct sof_softc *sc, bool from_irq)
 {
 	uint32_t primary, extension, size, acknowledge;
 	bus_size_t bar_size;
+	struct ipc4_message_reply reply;
+	struct ipc4_message_request request;
+	struct ipc4_module_large_config config, request_config;
 
 	mtx_lock(&sc->ipc_mtx);
 	if (atomic_load_acq_int(&sc->ipc4_irq_armed) == 0) {
@@ -689,21 +697,25 @@ sof_ipc4_intr(struct sof_softc *sc, bool from_irq)
 			sc->ipc4_reply_ext = extension;
 			sc->ipc4_reply_size = 0;
 			sc->ipc4_reply_error = 0;
-			sc->ipc4_reply_status = primary & SOF_IPC4_STATUS_MASK;
-			if ((primary & (SOF_IPC4_TARGET_MODULE | SOF_IPC4_TYPE_MASK)) !=
-			    (sc->ipc4_request_primary &
-			    (SOF_IPC4_TARGET_MODULE | SOF_IPC4_TYPE_MASK))) {
+			reply.primary.dat = primary;
+			request.primary.dat = sc->ipc4_request_primary;
+			sc->ipc4_reply_status = reply.primary.r.status;
+			if (reply.primary.r.msg_tgt != request.primary.r.msg_tgt ||
+			    reply.primary.r.type != request.primary.r.type) {
 				sc->ipc4_reply_error = EPROTO;
-			} else if ((primary & SOF_IPC4_STATUS_MASK) != 0) {
+			} else if (reply.primary.r.status != IPC4_SUCCESS) {
 				sc->ipc4_reply_error = EIO;
-			} else if ((sc->ipc4_request_primary & SOF_IPC4_TYPE_MASK) ==
-			    (SOF_IPC4_MOD_LARGE_CONFIG_GET << SOF_IPC4_TYPE_SHIFT)) {
-				if ((extension & (0xffU << SOF_IPC4_CONFIG_PARAM_SHIFT)) !=
-				    (sc->ipc4_request_ext & (0xffU << SOF_IPC4_CONFIG_PARAM_SHIFT)) ||
-				    (extension & SOF_IPC4_CONFIG_FINAL_BLOCK) == 0)
+			} else if (request.primary.r.msg_tgt ==
+			    SOF_IPC4_MESSAGE_TARGET_MODULE_MSG &&
+			    request.primary.r.type == SOF_IPC4_MOD_LARGE_CONFIG_GET) {
+				request_config.extension.dat = sc->ipc4_request_ext;
+				config.extension.dat = extension;
+				if (config.extension.r.large_param_id !=
+				    request_config.extension.r.large_param_id ||
+				    config.extension.r.final_block == 0)
 					sc->ipc4_reply_error = EPROTO;
 				else {
-					size = extension & SOF_IPC4_CONFIG_SIZE_MASK;
+					size = config.extension.r.data_off_size;
 					bar_size = rman_get_size(sc->dsp_res);
 					if (size > sizeof(sc->ipc4_reply_data) ||
 					    sc->ipc_outbox_off > bar_size ||
@@ -770,8 +782,14 @@ sof_ipc4_tx(struct sof_softc *sc, uint32_t primary, uint32_t extension,
 
 	if (rx_bytes == NULL || (tx_bytes != 0 && tx_data == NULL) ||
 	    (rx_max != 0 && rx_data == NULL) || tx_bytes > 4096 ||
-	    (primary & (SOF_DSP_IPC_BUSY | SOF_IPC4_REPLY)) != 0)
+	    (primary & SOF_DSP_IPC_BUSY) != 0)
 		return (EINVAL);
+	{
+		struct ipc4_message_request request;
+		request.primary.dat = primary;
+		if (request.primary.r.rsp != SOF_IPC4_MESSAGE_DIR_MSG_REQUEST)
+			return (EINVAL);
+	}
 	*rx_bytes = 0;
 	mtx_lock(&sc->ipc_mtx);
 	start = (unsigned int)ticks;
@@ -865,7 +883,7 @@ sof_ipc4_query_config(struct sof_softc *sc, uint32_t parameter)
 	count = 0;
 	while ((next = sof_ipc4_tlv_next(data, size, &offset, &tlv)) > 0) {
 		count++;
-		if (parameter == SOF_IPC4_BASE_FW_CONFIG && tlv.type == 0 &&
+		if (parameter == IPC4_FW_CONFIG && tlv.type == IPC4_DSP_PROPERTIES &&
 		    tlv.length == 8) {
 			SOF_INFO(sc, "IPC4 FW_CONFIG version=%u.%u.%u.%u\n",
 			    (unsigned)(tlv.data[0] | tlv.data[1] << 8),
@@ -874,7 +892,7 @@ sof_ipc4_query_config(struct sof_softc *sc, uint32_t parameter)
 			    (unsigned)(tlv.data[6] | tlv.data[7] << 8));
 		} else if (tlv.length == sizeof(uint32_t)) {
 			SOF_INFO(sc, "IPC4 %s_CONFIG type=%u value=%u\n",
-			    parameter == SOF_IPC4_BASE_FW_CONFIG ? "FW" : "HW",
+			    parameter == IPC4_FW_CONFIG ? "FW" : "HW",
 			    tlv.type, sof_ipc4_read_le32(tlv.data));
 		}
 	}
@@ -883,7 +901,7 @@ sof_ipc4_query_config(struct sof_softc *sc, uint32_t parameter)
 		goto out;
 	}
 	SOF_INFO(sc, "IPC4 %s_CONFIG: %zu bytes, %u TLVs\n",
-	    parameter == SOF_IPC4_BASE_FW_CONFIG ? "FW" : "HW", size, count);
+	    parameter == IPC4_FW_CONFIG ? "FW" : "HW", size, count);
 out:
 	free(data, M_DEVBUF);
 	return (error);
@@ -898,7 +916,7 @@ sof_ipc4_query_modules(struct sof_softc *sc, struct sof_ipc4_fw_module *modules,
 	size_t size;
 	int error;
 
-	if (sof_ipc4_base_config_request(SOF_IPC4_BASE_MODULES_INFO, &request) != 0)
+	if (sof_ipc4_base_config_request(IPC4_MODULES_INFO_GET, &request) != 0)
 		return (EINVAL);
 	data = malloc(sizeof(sc->ipc4_reply_data), M_DEVBUF, M_WAITOK);
 	error = sof_ipc4_tx(sc, request.primary, request.extension, NULL, 0,
@@ -1048,9 +1066,9 @@ sof_ipc4_tplg_init(struct sof_softc *sc)
 {
 	int error;
 
-	error = sof_ipc4_query_config(sc, SOF_IPC4_BASE_FW_CONFIG);
+	error = sof_ipc4_query_config(sc, IPC4_FW_CONFIG);
 	if (error == 0)
-		error = sof_ipc4_query_config(sc, SOF_IPC4_BASE_HW_CONFIG);
+		error = sof_ipc4_query_config(sc, IPC4_HW_CONFIG_GET);
 	if (error == 0)
 		error = sof_ipc4_load_topology(sc);
 	if (error == 0)
@@ -1074,9 +1092,9 @@ sof_ipc4_tplg_fini(struct sof_softc *sc)
 		if (p->created &&
 		    (p->id == 1 || p->id == 2 || p->id == 3 || p->id == 4 ||
 		    p->id == 11 || p->id == 12) &&
-		    p->state == SOF_IPC4_PIPELINE_RUNNING)
+		    p->state == SOF_IPC4_PIPELINE_STATE_RUNNING)
 			(void)sof_ipc4_set_pipeline_state(sc, p,
-			    SOF_IPC4_PIPELINE_PAUSED);
+			    SOF_IPC4_PIPELINE_STATE_PAUSED);
 	}
 	sof_dsp_ipc4_capture_stop(sc);
 	for (i = 0; i < tplg->pipeline_count; i++) {
@@ -1085,7 +1103,7 @@ sof_ipc4_tplg_fini(struct sof_softc *sc)
 		    (p->id == 1 || p->id == 2 || p->id == 3 || p->id == 4 ||
 		    p->id == 11 || p->id == 12))
 			(void)sof_ipc4_set_pipeline_state(sc, p,
-			    SOF_IPC4_PIPELINE_RESET);
+			    SOF_IPC4_PIPELINE_STATE_RESET);
 	}
 	gain = dai = tplg->module_count;
 	for (i = 0; i < tplg->module_count; i++) {
@@ -1138,13 +1156,8 @@ sof_ipc4_set_capture_gain(struct sof_softc *sc, unsigned left, unsigned right)
 		0x040c3714U, 0x0732ae18U, 0x0ccccccdU, 0x16c310e3U,
 		0x287a26c4U, 0x47faccf0U, 0x7fffffffU
 	};
-	struct {
-		uint32_t channel_id;
-		uint32_t target_volume;
-		uint32_t curve_type;
-		uint32_t reserved;
-		uint64_t curve_duration;
-	} __packed config;
+	struct ipc4_peak_volume_config config;
+	struct ipc4_module_large_config message;
 	struct sof_ipc4_module *gain;
 	struct sof_ipc4_tplg *tplg = sc->ipc4_tplg;
 	uint32_t primary, extension, values[2];
@@ -1180,13 +1193,17 @@ sof_ipc4_set_capture_gain(struct sof_softc *sc, unsigned left, unsigned right)
 		memset(&config, 0, sizeof(config));
 		config.channel_id = htole32(i);
 		config.target_volume = htole32(values[i]);
-		primary = (uint32_t)gain->module_id |
-		    ((uint32_t)gain->instance_id << 16) |
-		    (SOF_IPC4_MOD_LARGE_CONFIG_SET << SOF_IPC4_TYPE_SHIFT) |
-		    SOF_IPC4_TARGET_MODULE;
-		extension = (SOF_IPC4_VOLUME << SOF_IPC4_CONFIG_PARAM_SHIFT) |
-		    SOF_IPC4_CONFIG_INIT_BLOCK | SOF_IPC4_CONFIG_FINAL_BLOCK |
-		    sizeof(config);
+		memset(&message, 0, sizeof(message));
+		message.primary.r.module_id = gain->module_id;
+		message.primary.r.instance_id = gain->instance_id;
+		message.primary.r.type = SOF_IPC4_MOD_LARGE_CONFIG_SET;
+		message.primary.r.msg_tgt = SOF_IPC4_MESSAGE_TARGET_MODULE_MSG;
+		message.extension.r.large_param_id = IPC4_VOLUME;
+		message.extension.r.init_block = 1;
+		message.extension.r.final_block = 1;
+		message.extension.r.data_off_size = sizeof(config);
+		primary = message.primary.dat;
+		extension = message.extension.dat;
 		error = sof_ipc4_tx(sc, primary, extension, &config,
 		    sizeof(config), NULL, 0, &rx);
 		if (error != 0)
@@ -1198,13 +1215,19 @@ sof_ipc4_set_capture_gain(struct sof_softc *sc, unsigned left, unsigned right)
 static int
 sof_ipc4_create_pipeline(struct sof_softc *sc, struct sof_ipc4_pipeline *p)
 {
-	uint32_t primary = ((uint32_t)p->mem_pages & 0x7ffU) |
-	    ((uint32_t)p->priority << 11) | ((uint32_t)p->id << 16) |
-	    (SOF_IPC4_GLB_CREATE_PIPELINE << SOF_IPC4_TYPE_SHIFT);
-	uint32_t extension = (uint32_t)p->lp_mode |
-	    ((uint32_t)p->core_id << 20);
+	struct ipc4_pipeline_create request;
 	size_t rx;
-	int error = sof_ipc4_tx(sc, primary, extension, NULL, 0, NULL, 0, &rx);
+	int error;
+
+	memset(&request, 0, sizeof(request));
+	request.primary.r.ppl_mem_size = p->mem_pages & 0x7ffU;
+	request.primary.r.ppl_priority = p->priority;
+	request.primary.r.instance_id = p->id;
+	request.primary.r.type = SOF_IPC4_GLB_CREATE_PIPELINE;
+	request.extension.r.lp = p->lp_mode;
+	request.extension.r.core_id = p->core_id;
+	error = sof_ipc4_tx(sc, request.primary.dat, request.extension.dat,
+	    NULL, 0, NULL, 0, &rx);
 	if (error == 0)
 		p->created = 1;
 	SOF_INFO(sc, "IPC4 CREATE_PIPELINE id=%u %s status=0x%08x error=%d\n",
@@ -1216,10 +1239,16 @@ static int
 sof_ipc4_set_pipeline_state(struct sof_softc *sc,
     struct sof_ipc4_pipeline *p, uint32_t state)
 {
-	uint32_t primary = (state & 0xffffU) | ((uint32_t)p->id << 16) |
-	    (SOF_IPC4_GLB_SET_PIPELINE_STATE << SOF_IPC4_TYPE_SHIFT);
+	struct ipc4_pipeline_set_state request;
 	size_t rx;
-	int error = sof_ipc4_tx(sc, primary, 0, NULL, 0, NULL, 0, &rx);
+	int error;
+
+	memset(&request, 0, sizeof(request));
+	request.primary.r.ppl_state = state;
+	request.primary.r.ppl_id = p->id;
+	request.primary.r.type = SOF_IPC4_GLB_SET_PIPELINE_STATE;
+	error = sof_ipc4_tx(sc, request.primary.dat, request.extension.dat,
+	    NULL, 0, NULL, 0, &rx);
 	if (error == 0)
 		p->state = (uint8_t)state;
 	SOF_INFO(sc, "IPC4 SET_PIPELINE_STATE id=%u state=%u status=0x%08x error=%d\n",
@@ -1230,10 +1259,15 @@ sof_ipc4_set_pipeline_state(struct sof_softc *sc,
 static int
 sof_ipc4_delete_pipeline(struct sof_softc *sc, struct sof_ipc4_pipeline *p)
 {
-	uint32_t primary = ((uint32_t)p->id << 16) |
-	    (SOF_IPC4_GLB_DELETE_PIPELINE << SOF_IPC4_TYPE_SHIFT);
+	struct ipc4_pipeline_delete request;
 	size_t rx;
-	int error = sof_ipc4_tx(sc, primary, 0, NULL, 0, NULL, 0, &rx);
+	int error;
+
+	memset(&request, 0, sizeof(request));
+	request.primary.r.instance_id = p->id;
+	request.primary.r.type = SOF_IPC4_GLB_DELETE_PIPELINE;
+	error = sof_ipc4_tx(sc, request.primary.dat, request.extension.dat,
+	    NULL, 0, NULL, 0, &rx);
 	if (error == 0)
 		p->created = 0;
 	SOF_INFO(sc, "IPC4 DELETE_PIPELINE id=%u status=0x%08x error=%d\n",
@@ -1244,23 +1278,26 @@ sof_ipc4_delete_pipeline(struct sof_softc *sc, struct sof_ipc4_pipeline *p)
 static int
 sof_ipc4_init_module(struct sof_softc *sc, struct sof_ipc4_module *m)
 {
+	struct ipc4_module_init_instance request;
 	const void *payload = m->init_extra_bytes != 0 ? m->init_extra : m->param;
 	size_t payload_bytes = m->init_extra_bytes != 0 ?
 	    m->init_extra_bytes : m->param_bytes;
 	uint32_t dwords = (uint32_t)(payload_bytes / 4U);
-	uint32_t primary = (uint32_t)m->module_id |
-	    ((uint32_t)m->instance_id << 16) |
-	    (SOF_IPC4_MOD_INIT_INSTANCE << SOF_IPC4_TYPE_SHIFT) |
-	    SOF_IPC4_TARGET_MODULE;
-	uint32_t extension = dwords | ((uint32_t)m->pipeline_id << 16) |
-	    ((uint32_t)m->core_id << 24);
 	size_t rx;
 	int error;
 
 	if (payload_bytes == 0 || (payload_bytes & 3U) != 0 || dwords > 0xffffU)
 		return (EMSGSIZE);
-	error = sof_ipc4_tx(sc, primary, extension, payload, payload_bytes,
-	    NULL, 0, &rx);
+	memset(&request, 0, sizeof(request));
+	request.primary.r.module_id = m->module_id;
+	request.primary.r.instance_id = m->instance_id;
+	request.primary.r.type = SOF_IPC4_MOD_INIT_INSTANCE;
+	request.primary.r.msg_tgt = SOF_IPC4_MESSAGE_TARGET_MODULE_MSG;
+	request.extension.r.param_block_size = dwords;
+	request.extension.r.ppl_instance_id = m->pipeline_id;
+	request.extension.r.core_id = m->core_id;
+	error = sof_ipc4_tx(sc, request.primary.dat, request.extension.dat,
+	    payload, payload_bytes, NULL, 0, &rx);
 	if (error == 0)
 		m->initialized = 1;
 	SOF_INFO(sc, "IPC4 INIT_INSTANCE module=%u:%u ppl=%u pbs=%u status=0x%08x error=%d\n",
@@ -1272,12 +1309,17 @@ sof_ipc4_init_module(struct sof_softc *sc, struct sof_ipc4_module *m)
 static int
 sof_ipc4_delete_module(struct sof_softc *sc, struct sof_ipc4_module *m)
 {
-	uint32_t primary = (uint32_t)m->module_id |
-	    ((uint32_t)m->instance_id << 16) |
-	    (SOF_IPC4_MOD_DELETE_INSTANCE << SOF_IPC4_TYPE_SHIFT) |
-	    SOF_IPC4_TARGET_MODULE;
+	struct ipc4_module_delete_instance request;
 	size_t rx;
-	int error = sof_ipc4_tx(sc, primary, 0, NULL, 0, NULL, 0, &rx);
+	int error;
+
+	memset(&request, 0, sizeof(request));
+	request.primary.r.module_id = m->module_id;
+	request.primary.r.instance_id = m->instance_id;
+	request.primary.r.type = SOF_IPC4_MOD_DELETE_INSTANCE;
+	request.primary.r.msg_tgt = SOF_IPC4_MESSAGE_TARGET_MODULE_MSG;
+	error = sof_ipc4_tx(sc, request.primary.dat, request.extension.dat,
+	    NULL, 0, NULL, 0, &rx);
 	if (error == 0)
 		m->initialized = 0;
 	SOF_INFO(sc, "IPC4 DELETE_INSTANCE module=%u:%u status=0x%08x error=%d\n",
@@ -1291,15 +1333,21 @@ sof_ipc4_bind_module(struct sof_softc *sc, const struct sof_ipc4_tplg *tplg,
 {
 	const struct sof_ipc4_module *src = &tplg->modules[b->src];
 	const struct sof_ipc4_module *dst = &tplg->modules[b->dst];
-	uint32_t primary = (uint32_t)src->module_id |
-	    ((uint32_t)src->instance_id << 16) |
-	    (type << SOF_IPC4_TYPE_SHIFT) | SOF_IPC4_TARGET_MODULE;
-	uint32_t extension = (uint32_t)dst->module_id |
-	    ((uint32_t)dst->instance_id << 16) |
-	    ((uint32_t)b->dst_queue << 24) |
-	    ((uint32_t)b->src_queue << 27);
+	struct ipc4_module_bind_unbind request;
 	size_t rx;
-	int error = sof_ipc4_tx(sc, primary, extension, NULL, 0, NULL, 0, &rx);
+	int error;
+
+	memset(&request, 0, sizeof(request));
+	request.primary.r.module_id = src->module_id;
+	request.primary.r.instance_id = src->instance_id;
+	request.primary.r.type = type;
+	request.primary.r.msg_tgt = SOF_IPC4_MESSAGE_TARGET_MODULE_MSG;
+	request.extension.r.dst_module_id = dst->module_id;
+	request.extension.r.dst_instance_id = dst->instance_id;
+	request.extension.r.dst_queue = b->dst_queue;
+	request.extension.r.src_queue = b->src_queue;
+	error = sof_ipc4_tx(sc, request.primary.dat, request.extension.dat,
+	    NULL, 0, NULL, 0, &rx);
 	if (error == 0)
 		b->bound = (type == SOF_IPC4_MOD_BIND);
 	SOF_INFO(sc, "IPC4 %s %u:%u.%u -> %u:%u.%u status=0x%08x error=%d\n",
@@ -1432,17 +1480,17 @@ sof_ipc4_instantiate_playback(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 		goto fail;
 
 	if ((error = sof_ipc4_set_pipeline_state(sc, p1,
-	    SOF_IPC4_PIPELINE_PAUSED)) != 0)
+	    SOF_IPC4_PIPELINE_STATE_PAUSED)) != 0)
 		goto fail;
 	if ((error = sof_ipc4_set_pipeline_state(sc, p2,
-	    SOF_IPC4_PIPELINE_PAUSED)) != 0)
+	    SOF_IPC4_PIPELINE_STATE_PAUSED)) != 0)
 		goto fail;
 	if ((error = sof_start_ipc4_playback_host(sc)) != 0)
 		goto fail;
 	if ((error = sof_prepare_ipc4_playback_link(sc)) != 0)
 		goto fail;
 	if ((error = sof_ipc4_set_pipeline_state(sc, p2,
-	    SOF_IPC4_PIPELINE_RUNNING)) != 0) {
+	    SOF_IPC4_PIPELINE_STATE_RUNNING)) != 0) {
 		if (error == ETIMEDOUT) {
 			SOF_INFO(sc, "IPC4 pipeline 2 RUNNING timeout: DSP trace window\n");
 			sof_dsp_dump_trace_window(sc);
@@ -1452,7 +1500,7 @@ sof_ipc4_instantiate_playback(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 	if ((error = sof_start_ipc4_playback_link(sc)) != 0)
 		goto fail;
 	if ((error = sof_ipc4_set_pipeline_state(sc, p1,
-	    SOF_IPC4_PIPELINE_RUNNING)) != 0)
+	    SOF_IPC4_PIPELINE_STATE_RUNNING)) != 0)
 		goto fail;
 	sc->play_pipe_ready = true;
 	SOF_INFO(sc, "IPC4 playback graph started: pipelines 1+2, HDA0.OUT\n");
@@ -1476,16 +1524,16 @@ sof_ipc4_rollback_capture(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 	for (i = 0; i < tplg->pipeline_count; i++) {
 		struct sof_ipc4_pipeline *p = &tplg->pipelines[i];
 		if (sof_ipc4_capture_pipeline_id(p->id) && p->created &&
-		    p->state == SOF_IPC4_PIPELINE_RUNNING)
+		    p->state == SOF_IPC4_PIPELINE_STATE_RUNNING)
 			(void)sof_ipc4_set_pipeline_state(sc, p,
-			    SOF_IPC4_PIPELINE_PAUSED);
+			    SOF_IPC4_PIPELINE_STATE_PAUSED);
 	}
 	sof_dsp_ipc4_capture_stop(sc);
 	for (i = 0; i < tplg->pipeline_count; i++) {
 		struct sof_ipc4_pipeline *p = &tplg->pipelines[i];
 		if (sof_ipc4_capture_pipeline_id(p->id) && p->created)
 			(void)sof_ipc4_set_pipeline_state(sc, p,
-			    SOF_IPC4_PIPELINE_RESET);
+			    SOF_IPC4_PIPELINE_STATE_RESET);
 	}
 	for (i = tplg->binding_count; i > 0; i--) {
 		struct sof_ipc4_binding *b = &tplg->bindings[i - 1];
@@ -1552,13 +1600,13 @@ sof_ipc4_instantiate_capture(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 	    hda_host->kind != SOF_IPC4_COPIER_HOST)
 		return (EINVAL);
 	if ((error = sof_ipc4_copier_set_gateway_node(dmic_dai, 0,
-	    SOF_IPC4_DMA_DMIC_LINK_INPUT)) != 0 ||
+	    ipc4_dmic_link_input_class)) != 0 ||
 	    (error = sof_ipc4_copier_set_gateway_node(dmic_host, 0,
-	    SOF_IPC4_DMA_HDA_HOST_INPUT)) != 0 ||
+	    ipc4_hda_host_input_class)) != 0 ||
 	    (error = sof_ipc4_copier_set_gateway_node(hda_dai, 2,
-	    SOF_IPC4_DMA_HDA_LINK_INPUT)) != 0 ||
+	    ipc4_hda_link_input_class)) != 0 ||
 	    (error = sof_ipc4_copier_set_gateway_node(hda_host, 1,
-	    SOF_IPC4_DMA_HDA_HOST_INPUT)) != 0 ||
+	    ipc4_hda_host_input_class)) != 0 ||
 	    (error = sof_ipc4_copier_set_gateway_config(dmic_dai,
 	    sc->nhlt_dmic_config, sc->nhlt_dmic_config_size)) != 0)
 		return (error);
@@ -1580,20 +1628,20 @@ sof_ipc4_instantiate_capture(struct sof_softc *sc, struct sof_ipc4_tplg *tplg)
 		goto fail;
 	for (i = 0; i < nitems(pipelines); i++) {
 		if ((error = sof_ipc4_set_pipeline_state(sc, pipelines[i],
-		    SOF_IPC4_PIPELINE_PAUSED)) != 0)
+		    SOF_IPC4_PIPELINE_STATE_PAUSED)) != 0)
 			goto fail;
 	}
 	if ((error = sof_dsp_ipc4_capture_prepare(sc)) != 0 ||
 	    (error = sof_dsp_ipc4_capture_start_hosts(sc)) != 0)
 		goto fail;
 	if ((error = sof_ipc4_set_pipeline_state(sc, p12,
-	    SOF_IPC4_PIPELINE_RUNNING)) != 0 ||
+	    SOF_IPC4_PIPELINE_STATE_RUNNING)) != 0 ||
 	    (error = sof_ipc4_set_pipeline_state(sc, p11,
-	    SOF_IPC4_PIPELINE_RUNNING)) != 0 ||
+	    SOF_IPC4_PIPELINE_STATE_RUNNING)) != 0 ||
 	    (error = sof_ipc4_set_pipeline_state(sc, p4,
-	    SOF_IPC4_PIPELINE_RUNNING)) != 0 ||
+	    SOF_IPC4_PIPELINE_STATE_RUNNING)) != 0 ||
 	    (error = sof_ipc4_set_pipeline_state(sc, p3,
-	    SOF_IPC4_PIPELINE_RUNNING)) != 0)
+	    SOF_IPC4_PIPELINE_STATE_RUNNING)) != 0)
 		goto fail;
 	if ((error = sof_start_ipc4_hda_capture(sc)) != 0)
 		goto fail;

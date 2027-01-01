@@ -36,8 +36,8 @@ struct ipc_cmd_hdr;
 
 #define ipc_to_hdr(x) ((struct ipc_cmd_hdr *)x)
 
-/** \addtogroup sof_uapi uAPI
- * SOF uAPI specification
+/** \addtogroup ipc3_api
+ * SOF IPC3 protocol specification
  *
  * **Overview**
  *
@@ -329,8 +329,14 @@ struct ipc_cmd_hdr;
 #define SOF_IPC_MESSAGE_ID(x)			((x) & 0xffff)
 
 /** Maximum message size for mailbox Tx/Rx */
+#if defined(CONFIG_IPC_MAJOR_4) && CONFIG_IPC_MAJOR_4
+#define SOF_IPC_MSG_MAX_SIZE			0x1000
+#elif (defined(CONFIG_LIBRARY) && CONFIG_LIBRARY) || \
+	(defined(UNIT_TEST) && UNIT_TEST)
+#define SOF_IPC_MSG_MAX_SIZE			0x2000
+#else
 #define SOF_IPC_MSG_MAX_SIZE			384
-
+#endif
 /** @} */
 
 /**

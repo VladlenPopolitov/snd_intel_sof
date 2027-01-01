@@ -196,10 +196,10 @@ test_topology(const char *path)
 	assert(word(m->param + 68) == 0x801);
 	assert(word(m->param + 72) == dma_size);
 	assert(sof_ipc4_copier_set_gateway_node(m, 2,
-	    SOF_IPC4_DMA_HDA_LINK_INPUT) == 0);
+	    ipc4_hda_link_input_class) == 0);
 	assert(word(m->param + 68) == 0x902);
 	assert(sof_ipc4_copier_set_gateway_node(m, 0,
-	    SOF_IPC4_DMA_DMIC_LINK_INPUT) == 0);
+	    ipc4_dmic_link_input_class) == 0);
 	assert(word(m->param + 68) == 0xb00);
 	assert(sof_ipc4_copier_set_dma_index(m, 256) == EINVAL);
 	assert(sof_ipc4_copier_set_dma_index(find("module-copier.4.2"), 0) ==
@@ -209,22 +209,22 @@ test_topology(const char *path)
 	m = find("dai-copier.DMIC.dmic01.capture");
 	assert(m->kind == SOF_IPC4_COPIER_DAI && m->pipeline_id == 12);
 	assert(sof_ipc4_copier_set_gateway_node(m, 0,
-	    SOF_IPC4_DMA_DMIC_LINK_INPUT) == 0);
+	    ipc4_dmic_link_input_class) == 0);
 	assert(word(m->param + 68) == 0x0b00);
 	m = find("host-copier.6.capture");
 	assert(m->kind == SOF_IPC4_COPIER_HOST && m->pipeline_id == 11);
 	assert(sof_ipc4_copier_set_gateway_node(m, 0,
-	    SOF_IPC4_DMA_HDA_HOST_INPUT) == 0);
+	    ipc4_hda_host_input_class) == 0);
 	assert(word(m->param + 68) == 0x0100);
 	m = find("dai-copier.HDA.Analog.capture");
 	assert(m->kind == SOF_IPC4_COPIER_DAI && m->pipeline_id == 4);
 	assert(sof_ipc4_copier_set_gateway_node(m, 2,
-	    SOF_IPC4_DMA_HDA_LINK_INPUT) == 0);
+	    ipc4_hda_link_input_class) == 0);
 	assert(word(m->param + 68) == 0x0902);
 	m = find("host-copier.0.capture");
 	assert(m->kind == SOF_IPC4_COPIER_HOST && m->pipeline_id == 3);
 	assert(sof_ipc4_copier_set_gateway_node(m, 1,
-	    SOF_IPC4_DMA_HDA_HOST_INPUT) == 0);
+	    ipc4_hda_host_input_class) == 0);
 	assert(word(m->param + 68) == 0x0101);
 	assert(find("gain.2.1")->param_bytes == 64);
 	for (i = 0; i < tplg.module_count; i++)
