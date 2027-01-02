@@ -4,7 +4,7 @@ This experimental driver has been tested on one FreeBSD amd64 Tiger Lake-LP syst
 
 ## Prerequisites
 
-Use FreeBSD kernel source and build tools matching the running kernel. Install Python 3 for the test suite and the OSS utilities if needed (only for the drever development and stress-tests):
+Use FreeBSD kernel source and build tools matching the running kernel. Install Python 3 for the test suite and the OSS utilities if needed (only for driver development and stress-tests):
 
 The driver has been compiled against FreeBSD 14.4, 15.2 and a 16-CURRENT source snapshot (`__FreeBSD_version` 1600034). Playback and capture smoke tests were run on FreeBSD 14.4; FreeBSD 15.2 runtime verification on Tiger Lake-LP with Realtek ALC255 and ALC287/ALC3306 has been reported. Runtime operation on 16-CURRENT remains unverified. Build against the source matching your running kernel.
 
@@ -63,9 +63,12 @@ For the tested Tiger Lake setup, clone the pinned firmware release and copy the 
 ```sh
 git clone --depth 1 --branch v2026.09.2 https://github.com/thesofproject/sof-bin
 cd sof-bin
-sudo mkdir -p /boot/firmware
-sudo cp v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri /boot/firmware/
-sudo cp v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg /boot/firmware/
+sudo mkdir -p /boot/firmware/ipc3
+sudo cp v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri /boot/firmware/ipc3
+sudo cp v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg /boot/firmware/ipc3
+sudo mkdir -p /boot/firmware/ipc4
+sudo cp sof-bin/v2.12.x/sof-ipc4/intel-signed/sof-tgl.ri /boot/firmware/ipc4/
+sudo cp sof-bin/v2.12.x/sof-ipc4-tplg/sof-hda-generic-2ch.tplg /boot/firmware/ipc4/
 cd ..
 make
 ```
@@ -152,4 +155,8 @@ The tested `mixer` uses normalized values between `0.0` and `1.0`. `mic` and `re
 
 The experimental `hw.snd_intel_sof.headset_mic` control selects the capture source: `-1` uses automatic detection, `0` forces the internal DMIC, and `1` forces the headset microphone while the headphone jack is plugged in. For example, `sudo sysctl hw.snd_intel_sof.headset_mic=0` selects the internal microphone; set it back to `-1` for automatic selection. Switching is supported during capture. If the HDA capture pipeline is unavailable or the hardware PCM format is not 48 kHz stereo S32_LE, capture remains on the DMIC. Automatic 4-pole versus 3-pole discrimination has not been validated; ALC287 headset capture and automatic detection are unverified. `mic` and `rec` also mirror gain and mute to the configured headset ADC.
 
+The `hw.snd_intel_sof.codec_quirks` tunable and sysctl (`1` default, `0` disabled) enables or disables board-specific HDA codec fixups in `sof_codec_quirks.c` (such as combo-jack detection and TRRS headset microphone pin routing on the tested Fujitsu Realtek ALC255 system). Set `hw.snd_intel_sof.codec_quirks=0` before loading the module (or at runtime before jack detection) to restrict codec setup strictly to standard HDA widget discovery and capabilities.
+
+
 Headphone playback has been heard on the tested ALC255 system; a physical plug/unplug switching test remains outstanding in the local test session. Device-only suspend/resume has been tested, but whole-system sleep/wake and audible continuity across suspend are not established. See the [Testing Guide](TESTING.md) and [manual draft](../snd_intel_sof.4.md)
+

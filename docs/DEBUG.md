@@ -1,5 +1,8 @@
 # SOF Driver Debug Setup
 
+> **Historical Note (2026-12-27, v0.1.0):** This file preserves the initial bring-up notes using `hint.hdac.0.disabled="1"` and `sof_fw_bundle.ko`. For current `v0.2.0` installation and service management (`rc.d/snd_intel_sof` and `/boot/firmware/{ipc3,ipc4}/`), see the [User Guide](USER_GUIDE.md) and [Developer Guide](DEVELOPMENT.md).
+
+
 ## Host and Device
 
 The debug host is FreeBSD 14.4-RELEASE-p7 amd64. The Intel Tiger Lake audio controller is PCI `8086:a0c8` at `pci0:0:31:3`.

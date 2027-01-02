@@ -10,6 +10,9 @@ This is an out-of-tree experimental FreeBSD kernel module. Build on a system wit
 - `sof_hda_codec.c`: HDA CORB/RIRB codec verbs, speaker routing, DAC gain and pin mute.
 - `sof_pcm.c`: sound(4) channels, poll callouts, PCM/mixer operations and quiescence.
 - `firmware/Makefile`: optionally builds `sof_fw_bundle.ko` from external IPC3 firmware and topology inputs. The driver also accepts raw files under `/boot/firmware/` after root is mounted.
+- `sof_ipc4.c`: IPC4 transport, topology parsing, module `LARGE_CONFIG_SET` initialization, and pipeline lifecycle.
+- `sof_codec_quirks.c`: isolated board/codec quirk table (`hw.snd_intel_sof.codec_quirks`) for vendor-specific jack and microphone routing.
+
 
 ## Boot and IPC3
 
@@ -58,7 +61,3 @@ sof-logger -n -l /path/to/matching/sof-tgl.ldc -i "$work/trace.bin"
 ```
 
 Remove the temporary directory after preserving any needed results. `sof-logger -n` skips firmware/dictionary checksum verification; use a dictionary from the matching firmware build and treat decoded messages as tentative if that match cannot be verified. No trace entry is not proof that the corresponding firmware path did not execute.
-
-## Upstream Preparation
-
-Follow style(9), preserve third-party notices and firmware licensing, and run tests on a WITNESS-enabled diagnostic kernel when available. Check lock ordering and callout/PCM lifetime across STOP, detach and suspend; ordinary successful playback does not prove race freedom. Ports or base submission requires review of licensing, firmware distribution, hardware coverage, kernel APIs and a real system sleep/wake cycle. The historical [debug notes](DEBUG.md) and [reports](reports/) describe earlier experiments, not necessarily current behavior.

@@ -52,6 +52,9 @@ The verified target is Intel Tiger Lake-LP, PCI vendor `0x8086`, device `0xa0c8`
 
 `hw.snd_intel_sof.debug` controls driver diagnostics: `0` disables debug logs, `1` enables lifecycle and trace-window messages, and `2` adds periodic polling and codec readbacks. It is also a loader tunable. `debug.bootverbose` enables driver attach/probe information where exposed by the running kernel; it does not by itself enable level-1/2 logs. `hw.snd.verbose` controls FreeBSD sound(4) diagnostic detail. Verbose settings can produce substantial log output.
 
+`hw.snd_intel_sof.codec_quirks` enables (`1`, default) or disables (`0`) board-specific HDA codec fixups in `sof_codec_quirks.c`. When enabled, the driver matches the detected codec ID and subsystem ID against its quirk table (for example, configuring combo-jack detection and TRRS headset microphone routing on supported Realtek ALC255 systems). Set to `0` to restrict codec setup strictly to standard HDA widget discovery and capabilities.
+
+
 # LOADER TUNABLES
 
 The rc.d service uses `snd_intel_sof_enable` (default `NO`) and optional rc.conf variables `snd_intel_sof_fw`, `snd_intel_sof_tplg`, `snd_intel_sof_headset_mic`, and `snd_intel_sof_debug` to set the corresponding kernel environment values before loading. `snd_intel_sof_module` optionally overrides the default `/boot/modules/snd_intel_sof.ko` path. Firmware and topology changes require a service restart.

@@ -52,16 +52,26 @@ Install FreeBSD kernel headers/source matching the running kernel, Python 3 for 
 
 ```sh
 git clone --depth 1 --branch v2026.09.2 https://github.com/thesofproject/sof-bin
-sudo mkdir -p /boot/firmware
-# firmare for Intel Tiger Lake and 2-channel microphone
-sudo cp sof-bin/v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri /boot/firmware/
-sudo cp sof-bin/v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg /boot/firmware/
+sudo mkdir -p /boot/firmware/ipc3
+# firmware for Intel Tiger Lake and 2-channel microphone
+sudo cp sof-bin/v2.2.x/sof-v2.2/intel-signed/sof-tgl.ri /boot/firmware/ipc3
+sudo cp sof-bin/v2.2.x/sof-tplg-v2.2.1/sof-hda-generic-2ch.tplg /boot/firmware/ipc3
 make
 sudo make install
 sudo sysrc snd_intel_sof_enable="YES"
 sudo service snd_intel_sof start
 service snd_intel_sof status
 cat /dev/sndstat
+```
+
+To try **IPC4** on verified Tiger Lake-LP hardware, copy matching IPC4 files from a `v2.12.x` `sof-bin` release into `/boot/firmware/ipc4/` and set `snd_intel_sof_ipc="ipc4"`:
+
+```sh
+sudo mkdir -p /boot/firmware/ipc4
+sudo cp sof-bin/v2.12.x/sof-ipc4/intel-signed/sof-tgl.ri /boot/firmware/ipc4/
+sudo cp sof-bin/v2.12.x/sof-ipc4-tplg/sof-hda-generic-2ch.tplg /boot/firmware/ipc4/
+sudo sysrc snd_intel_sof_ipc="ipc4"
+sudo service snd_intel_sof restart
 ```
 
 Use `sudo service snd_intel_sof stop` to return the controller to `snd_hda`. The rc.conf variables `snd_intel_sof_fw`, `snd_intel_sof_tplg`, `snd_intel_sof_headset_mic`, and `snd_intel_sof_debug` are optional; see the [User Guide](docs/USER_GUIDE.md). Review firmware license and redistribution terms before installing.
