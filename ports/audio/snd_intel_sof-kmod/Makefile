@@ -1,7 +1,7 @@
 PORTNAME=	snd_intel_sof
 DISTVERSIONPREFIX=	v
 DISTVERSION=	0.2.1
-CATEGORIES=	audio kld
+CATEGORIES=	audio
 PKGNAMESUFFIX=	-kmod
 
 MAINTAINER=	vladlen@FreeBSD.org

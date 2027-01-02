@@ -1,7 +1,14 @@
 Intel SOF firmware images and topology files for FreeBSD systems using the
-snd_intel_sof driver. The firmware binaries are distributed under Intel's
-Firmware Redistribution License; consult LICENCE.Intel before redistribution.
+snd_intel_sof driver. This package includes cAVS IPC3 and IPC4 firmware plus
+ACE 1.0, 2.0, and 3.0 firmware and generic HDA topologies for supported Intel
+PCI IDs. The upstream ACE1 firmware for Arrow Lake-S is named sof-arl-s.ri;
+it is installed as sof-arl.ri to match the driver's configured basename.
+
+ACE hardware is recognized by the driver, but ACE attach remains disabled
+until its power, ROM, and IPC transport support is implemented. The firmware
+binaries are distributed under Intel's Firmware Redistribution License;
+consult LICENCE.Intel before redistribution.
 
 The upstream v2.12 IPC4 topology set does not include a 1-channel generic
-HDA topology, so this package installs the available 2-channel and 4-channel
-IPC4 topologies.
+HDA topology; the package installs the available 2-channel and 4-channel
+files alongside the ACE-specific topology variants.

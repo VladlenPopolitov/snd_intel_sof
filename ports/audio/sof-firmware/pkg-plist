@@ -13,5 +13,22 @@ ipc4/sof-adl.ri
 ipc4/sof-rpl.ri
 ipc4/sof-hda-generic-2ch.tplg
 ipc4/sof-hda-generic-4ch.tplg
+ipc4/sof-mtl.ri
+ipc4/sof-arl.ri
+ipc4/sof-lnl.ri
+ipc4/sof-ptl.ri
+ipc4/sof-ptl-openmodules.ri
+ipc4/sof-hda-generic-ace1-1ch.tplg
+ipc4/sof-hda-generic-ace1-2ch-dax.tplg
+ipc4/sof-hda-generic-ace1-2ch.tplg
+ipc4/sof-hda-generic-ace1-4ch.tplg
+ipc4/sof-hda-generic-ace1-idisp-2ch.tplg
+ipc4/sof-hda-generic-ace1-idisp-4ch.tplg
+ipc4/sof-hda-generic-ace3-1ch.tplg
+ipc4/sof-hda-generic-ace3-2ch-dax.tplg
+ipc4/sof-hda-generic-ace3-2ch.tplg
+ipc4/sof-hda-generic-ace3-4ch.tplg
+ipc4/sof-hda-generic-ace3-idisp-2ch.tplg
+ipc4/sof-hda-generic-ace3-idisp-4ch.tplg
 @dir ipc3
 @dir ipc4

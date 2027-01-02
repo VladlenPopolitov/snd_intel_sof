@@ -39,5 +39,27 @@ do-install:
 	${INSTALL_DATA} ${WRKSRC}/v2.12.x/sof-ipc4-tplg-v2.12/sof-hda-generic-2ch.tplg \
 		${WRKSRC}/v2.12.x/sof-ipc4-tplg-v2.12/sof-hda-generic-4ch.tplg \
 		${STAGEDIR}/boot/firmware/ipc4
+	${INSTALL_DATA} ${WRKSRC}/v2.15.x/sof-ipc4-v2.15/mtl/intel-signed/sof-mtl.ri \
+		${STAGEDIR}/boot/firmware/ipc4
+	${INSTALL_DATA} ${WRKSRC}/v2.15.x/sof-ipc4-v2.15/arl-s/intel-signed/sof-arl-s.ri \
+		${STAGEDIR}/boot/firmware/ipc4/sof-arl.ri
+	${INSTALL_DATA} ${WRKSRC}/v2.15.x/sof-ipc4-v2.15/lnl/intel-signed/sof-lnl.ri \
+		${STAGEDIR}/boot/firmware/ipc4
+	${INSTALL_DATA} ${WRKSRC}/v2.15.x/sof-ipc4-v2.15/ptl/intel-signed/sof-ptl.ri \
+		${WRKSRC}/v2.15.x/sof-ipc4-v2.15/ptl/intel-signed/sof-ptl-openmodules.ri \
+		${STAGEDIR}/boot/firmware/ipc4
+	${INSTALL_DATA} ${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace1-1ch.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace1-2ch-dax.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace1-2ch.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace1-4ch.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace1-idisp-2ch.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace1-idisp-4ch.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace3-1ch.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace3-2ch-dax.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace3-2ch.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace3-4ch.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace3-idisp-2ch.tplg \
+		${WRKSRC}/v2.15.x/sof-ipc4-tplg-v2.15.1/sof-hda-generic-ace3-idisp-4ch.tplg \
+		${STAGEDIR}/boot/firmware/ipc4
 
 .include <bsd.port.mk>
