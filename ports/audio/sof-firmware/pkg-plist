@@ -1,0 +1,17 @@
+@cwd /boot/firmware
+ipc3/sof-cml.ri
+ipc3/sof-icl.ri
+ipc3/sof-jsl.ri
+ipc3/sof-tgl.ri
+ipc3/sof-adl.ri
+ipc3/sof-rpl.ri
+ipc3/sof-hda-generic-1ch.tplg
+ipc3/sof-hda-generic-2ch.tplg
+ipc3/sof-hda-generic-4ch.tplg
+ipc4/sof-tgl.ri
+ipc4/sof-adl.ri
+ipc4/sof-rpl.ri
+ipc4/sof-hda-generic-2ch.tplg
+ipc4/sof-hda-generic-4ch.tplg
+@dir ipc3
+@dir ipc4

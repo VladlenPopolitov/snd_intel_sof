@@ -99,7 +99,7 @@ Inspect `dmesg` for firmware loading, `FW_READY`, topology creation, codec confi
 
 # SEE ALSO
 
-sound(4), snd_hda(4), snd_uaudio(4), devctl(8), kldload(8), loader.conf(5), mixer(8), mdoc(7), style(9)
+snd_hda(4), snd_uaudio(4), sound(4), loader.conf(5), mdoc(7), devctl(8), kldload(8), mixer(8),  style(9)
 
 # HISTORY
 

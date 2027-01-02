@@ -1,0 +1,6 @@
+@cwd /boot/modules
+snd_intel_sof.ko
+@cwd
+etc/rc.d/snd_intel_sof
+share/man/man4/snd_intel_sof.4.gz
+share/man/ru_RU.UTF-8/man4/snd_intel_sof.4.gz

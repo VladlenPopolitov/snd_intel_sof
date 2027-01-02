@@ -1,0 +1,8 @@
+After installation, place the firmware and topology files under
+/boot/firmware/ipc3/ and /boot/firmware/ipc4/ (install the sof-firmware
+package for the supplied files). Enable and start the driver with:
+
+  sysrc snd_intel_sof_enable="YES"
+  service snd_intel_sof start
+
+See `man 4 snd_intel_sof` for details.

@@ -1,0 +1,7 @@
+Intel SOF firmware images and topology files for FreeBSD systems using the
+snd_intel_sof driver. The firmware binaries are distributed under Intel's
+Firmware Redistribution License; consult LICENCE.Intel before redistribution.
+
+The upstream v2.12 IPC4 topology set does not include a 1-channel generic
+HDA topology, so this package installs the available 2-channel and 4-channel
+IPC4 topologies.

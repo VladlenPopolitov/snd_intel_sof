@@ -1,0 +1,3 @@
+Experimental Intel Sound Open Firmware (SOF) IPC3/IPC4 audio driver for
+FreeBSD. Verified on Intel Tiger Lake-LP (8086:a0c8) with a Realtek ALC255
+codec. cAVS 2.x PCI IDs are available for community testing.
